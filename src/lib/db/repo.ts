@@ -1,0 +1,72 @@
+import type {
+  AppUser, ApprovalRequest, Area, Assessment, Category, DashboardStats, DocumentRec, Duplicate, Family,
+  FamilyFilter, FamilyFull, FamilyInput, FamilyMember, ImportBatch, ImportResult, ImportRow, MemberUpdate, NewMember,
+  Settings, Task, TaskStatus, Volunteer, VoteChoice,
+} from '../types'
+
+/**
+ * واجهة موحّدة للبيانات. فيه تنفيذين:
+ *  - SupabaseRepo: الإنتاج (Postgres + RLS)
+ *  - DemoRepo: نسخة تجريبية في المتصفح ببيانات وهمية
+ * الشاشات ما تعرفش هي شغالة على أنهي واحد.
+ */
+export interface Repo {
+  readonly mode: 'demo' | 'supabase'
+
+  // الدخول
+  /** true لو لسه مفيش مدير — يبقى أول واحد يسجّل هو المدير */
+  needsSetup(): Promise<boolean>
+  registerAdmin(m: { full_name: string; username: string; password: string }): Promise<AppUser>
+  currentUser(): Promise<AppUser | null>
+  signIn(username: string, password: string): Promise<AppUser>
+  signOut(): Promise<void>
+
+  // الأعضاء (المدير)
+  createMember(m: NewMember): Promise<string>
+  updateMember(id: string, m: MemberUpdate): Promise<void>
+  resetPassword(id: string, password: string): Promise<void>
+
+  /** النسخة التجريبية فقط */
+  loadSampleData?(): Promise<void>
+  resetDemo?(): Promise<void>
+
+  // المرجعيات
+  listAreas(): Promise<Area[]>
+  saveArea(a: Partial<Area> & { name: string }): Promise<Area>
+  listCategories(): Promise<Category[]>
+  getSettings(): Promise<Settings>
+  saveSettings(s: Settings): Promise<void>
+  listUsers(): Promise<AppUser[]>
+
+  // الحالات
+  listFamilies(f: FamilyFilter): Promise<{ rows: Family[]; total: number }>
+  getFamily(id: string): Promise<FamilyFull | null>
+  saveFamily(input: FamilyInput): Promise<string>
+  setFamilyStatus(id: string, status: Family['status'], note?: string): Promise<void>
+  findDuplicates(nationalId: string | null, phones: string[], excludeId?: string): Promise<Duplicate[]>
+  saveMember(m: Omit<FamilyMember, 'id'> & { id?: string }): Promise<void>
+  removeMember(id: string): Promise<void>
+  addAssessment(a: Omit<Assessment, 'id' | 'created_at'>): Promise<void>
+  addDocument(familyId: string, kind: string, file: File, sensitive: boolean): Promise<DocumentRec>
+  documentUrl(doc: DocumentRec): Promise<string>
+
+  // اللجنة
+  submitForApproval(familyId: string, summary: string, urgent: boolean): Promise<void>
+  listRequests(status: 'open' | 'closed'): Promise<ApprovalRequest[]>
+  castVote(requestId: string, vote: VoteChoice, note: string): Promise<void>
+  committeeSize(): Promise<number>
+
+  // المتطوعين والمهام
+  listVolunteers(): Promise<Volunteer[]>
+  saveVolunteer(v: Omit<Volunteer, 'id'> & { id?: string }): Promise<void>
+  listTasks(f: { assignee_id?: string; status?: TaskStatus | 'open' | ''; family_id?: string }): Promise<Task[]>
+  saveTask(t: Partial<Task> & { title: string }): Promise<void>
+  updateTaskStatus(id: string, status: TaskStatus, note?: string): Promise<void>
+
+  // الاستيراد
+  importFamilies(fileName: string, rows: ImportRow[], skipDuplicates: boolean): Promise<ImportResult>
+  listImportBatches(): Promise<ImportBatch[]>
+
+  // لوحة التحكم
+  dashboard(): Promise<DashboardStats>
+}

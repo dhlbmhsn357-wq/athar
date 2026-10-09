@@ -1,0 +1,131 @@
+import { Plus } from 'lucide-react'
+import { useEffect, useState } from 'react'
+import { Button, Field, Modal, PageHeader, Panel } from '../components/ui'
+import { repo } from '../lib/db'
+import { useApp } from '../lib/store'
+import type { Area, Settings } from '../lib/types'
+import { useAction, useAsync } from '../lib/useAsync'
+
+export default function SettingsPage() {
+  return (
+    <div className="mx-auto max-w-4xl space-y-6">
+      <PageHeader title="الإعدادات" />
+      <QuorumPanel />
+      <AreasPanel />
+      {repo.mode === 'demo' && <DemoPanel />}
+    </div>
+  )
+}
+
+function QuorumPanel() {
+  const { settings, refreshRefs } = useApp()
+  const size = useAsync(() => repo.committeeSize(), [])
+  const [s, setS] = useState<Settings | null>(settings)
+  const { busy, act } = useAction()
+  useEffect(() => setS(settings), [settings])
+  if (!s) return null
+  const n = size.data ?? 0
+  const need = (v: number) => (s.quorum.mode === 'count' ? Math.max(1, v) : Math.max(1, Math.ceil((n * v) / 100)))
+  const q = s.quorum
+  const setQ = (p: Partial<Settings['quorum']>) => setS({ ...s, quorum: { ...q, ...p } })
+  const save = () => act(async () => {
+    if (q.mode === 'count' && (q.normal > n || q.urgent > n)) throw new Error(`عدد الأصوات أكبر من أعضاء اللجنة (${n})`)
+    await repo.saveSettings(s); await refreshRefs()
+  }, 'اتحفظ النصاب')
+
+  return (
+    <Panel title="نصاب اللجنة" actions={<span className="text-sm text-ink-soft">{n.toLocaleString('ar-EG')} عضو حاليًا</span>}>
+      <div className="space-y-4">
+        <div className="flex flex-wrap gap-4">
+          {(['count', 'percent'] as const).map((m) => (
+            <label key={m} className="flex cursor-pointer items-center gap-2 text-sm">
+              <input type="radio" className="accent-brand" checked={q.mode === m} onChange={() => setQ(m === 'count' ? { mode: m, normal: 3, urgent: 2 } : { mode: m, normal: 50, urgent: 30 })} />
+              {m === 'count' ? 'عدد أصوات ثابت' : 'نسبة من الأعضاء'}
+            </label>
+          ))}
+        </div>
+        <p className="text-sm text-ink-soft">{q.mode === 'percent' ? 'النسبة أنسب لو اللجنة هتكبر: لو زاد الأعضاء النصاب بيتظبط لوحده.' : 'العدد الثابت أبسط لو اللجنة صغيرة ومستقرة.'}</p>
+        <div className="grid gap-4 md:grid-cols-2">
+          {(['normal', 'urgent'] as const).map((k) => (
+            <Field key={k} label={k === 'normal' ? 'الحالة العادية' : 'الحالة العاجلة'} hint={`يعني ${need(q[k]).toLocaleString('ar-EG')} موافقة مع العدد الحالي`}>
+              <div className="flex items-center gap-2">
+                <input type="number" min={1} max={q.mode === 'percent' ? 100 : 500} className="field num w-28" value={q[k]} onChange={(e) => setQ({ [k]: Number(e.target.value) || 1 })} />
+                <span className="text-sm text-ink-soft">{q.mode === 'percent' ? '٪' : 'صوت'}</span>
+              </div>
+            </Field>
+          ))}
+        </div>
+        <Field label="إعادة تقييم الحالة المعتمدة كل" hint="بعدها تظهر في لوحة التحكم إنها محتاجة زيارة متابعة">
+          <div className="flex items-center gap-2">
+            <input type="number" min={1} max={24} className="field num w-28" value={s.review_months} onChange={(e) => setS({ ...s, review_months: Number(e.target.value) || 6 })} />
+            <span className="text-sm text-ink-soft">شهور</span>
+          </div>
+        </Field>
+        <Button kind="primary" busy={busy} onClick={save}>حفظ</Button>
+      </div>
+    </Panel>
+  )
+}
+
+function AreasPanel() {
+  const { areas, refreshRefs } = useApp()
+  const [edit, setEdit] = useState<Partial<Area> | null>(null)
+  const { busy, act } = useAction()
+  const roots = areas.filter((a) => !a.parent_id)
+  const kids = (id: string) => areas.filter((a) => a.parent_id === id)
+  const save = () => act(async () => {
+    if (!edit?.name?.trim()) throw new Error('اكتب الاسم')
+    await repo.saveArea({ ...edit, name: edit.name.trim() }); await refreshRefs(); setEdit(null)
+  }, 'اتحفظت المنطقة')
+
+  const node = (a: Area, depth: number): React.ReactNode => (
+    <li key={a.id}>
+      <div className="flex items-center justify-between py-1.5" style={{ paddingRight: depth * 20 }}>
+        <span className={depth === 0 ? 'font-semibold' : ''}>{a.name}</span>
+        <span className="flex gap-1">
+          <Button kind="ghost" onClick={() => setEdit({ parent_id: a.id })}><Plus className="h-3.5 w-3.5" /> فرع</Button>
+          <Button kind="ghost" onClick={() => setEdit(a)}>تعديل</Button>
+        </span>
+      </div>
+      {kids(a.id).length > 0 && <ul>{kids(a.id).map((k) => node(k, depth + 1))}</ul>}
+    </li>
+  )
+
+  return (
+    <Panel title="المناطق" actions={<Button kind="ghost" onClick={() => setEdit({ parent_id: null })}><Plus className="h-4 w-4" /> بلد جديدة</Button>}>
+      <p className="mb-2 text-sm text-ink-soft">البلد ← الحي أو العزبة ← الشارع. لو توسعتوا لبلد تانية ضيفوها هنا.</p>
+      <ul className="divide-y divide-line text-sm">{roots.map((r) => node(r, 0))}</ul>
+      <Modal open={!!edit} onClose={() => setEdit(null)} title={edit?.id ? 'تعديل منطقة' : 'منطقة جديدة'}
+        footer={<><Button kind="primary" busy={busy} onClick={save}>حفظ</Button><Button kind="ghost" onClick={() => setEdit(null)}>إلغاء</Button></>}>
+        {edit && (
+          <div className="space-y-4">
+            <Field label="الاسم"><input className="field" autoFocus value={edit.name ?? ''} onChange={(e) => setEdit({ ...edit, name: e.target.value })} /></Field>
+            <Field label="تابعة لـ">
+              <select className="field" value={edit.parent_id ?? ''} onChange={(e) => setEdit({ ...edit, parent_id: e.target.value || null })}>
+                <option value="">— مستوى أول —</option>
+                {areas.filter((a) => a.id !== edit.id).map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+              </select>
+            </Field>
+          </div>
+        )}
+      </Modal>
+    </Panel>
+  )
+}
+
+function DemoPanel() {
+  const { setUser, notify } = useApp()
+  const [sure, setSure] = useState(false)
+  return (
+    <Panel title="النسخة التجريبية">
+      <p className="mb-4 text-sm text-ink-soft">بيمسح كل حاجة على الجهاز ده ويرجّعك لشاشة إنشاء حساب المدير من الأول.</p>
+      <div className="flex flex-wrap gap-2">
+        <Button kind="danger" onClick={async () => {
+          if (!sure) { setSure(true); return }
+          await repo.resetDemo?.(); setSure(false); notify('اتمسحت البيانات'); await setUser(null)
+        }}>{sure ? 'متأكد؟ اضغط تاني للمسح' : 'مسح كل البيانات والبدء من جديد'}</Button>
+        {sure && <Button kind="ghost" onClick={() => setSure(false)}>رجوع</Button>}
+      </div>
+    </Panel>
+  )
+}

@@ -1,0 +1,496 @@
+import { needScore } from '../needScore'
+import { canEditFamily, canSeeFamily, hasRole, type FamilyAccess } from '../permissions'
+import type {
+  AppUser, ApprovalRequest, Area, DashboardStats, DocumentRec, Duplicate, Family, FamilyFilter, FamilyFull,
+  FamilyInput, FamilyStatus, ImportResult, ImportRow, Settings, Task, VoteChoice,
+} from '../types'
+import { normalizeUsername, passwordError, usernameError } from '../accounts'
+import type { MemberUpdate, NewMember } from '../types'
+import { buildEmptyState, mergeSample, type DemoState } from './demoSeed'
+import type { Repo } from './repo'
+
+const KEY = 'athar-demo-v2'
+const uid = () => Math.random().toString(36).slice(2, 10)
+const nowISO = () => new Date().toISOString()
+const delay = () => new Promise((r) => setTimeout(r, 60))
+
+function load(): DemoState {
+  try {
+    const raw = localStorage.getItem(KEY)
+    if (raw) {
+      const s = JSON.parse(raw) as DemoState
+      if (s.version === 2) return s
+    }
+  } catch { /* storage unavailable: fall back to fresh state */ }
+  return buildEmptyState()
+}
+
+export class DemoRepo implements Repo {
+  readonly mode = 'demo' as const
+  private s: DemoState = load()
+
+  private save() {
+    try {
+      // المستندات (data URLs) ممكن تكون كبيرة — نحفظ من غيرها لو المساحة خلصت
+      localStorage.setItem(KEY, JSON.stringify(this.s))
+    } catch {
+      try { localStorage.setItem(KEY, JSON.stringify({ ...this.s, documents: this.s.documents.map((d) => ({ ...d, data_url: undefined })) })) } catch { /* ignore */ }
+    }
+  }
+
+  private me(): AppUser {
+    const u = this.s.users.find((x) => x.id === this.s.session)
+    if (!u) throw new Error('سجّل الدخول الأول')
+    if (!u.is_active) throw new Error('الحساب ده موقوف')
+    return u
+  }
+
+  private admin() {
+    const u = this.me()
+    if (!hasRole(u, 'admin')) throw new Error('إدارة الأعضاء للمدير بس')
+    return u
+  }
+
+  private checkNewAccount(username: string, password: string) {
+    const ue = usernameError(username) ?? passwordError(password)
+    if (ue) throw new Error(ue)
+    if (this.s.users.some((x) => x.username === normalizeUsername(username))) throw new Error('اسم المستخدم ده محجوز — اختار اسم تاني')
+  }
+
+  private access(u: AppUser): FamilyAccess {
+    const assigned = new Set<string>()
+    for (const t of this.s.tasks) if (t.assignee_id === u.id && t.family_id) assigned.add(t.family_id)
+    for (const a of this.s.assessments) if (a.researcher_id === u.id) assigned.add(a.family_id)
+    return { assigned }
+  }
+
+  private visible(u: AppUser) {
+    const acc = this.access(u)
+    return this.s.families.filter((f) => canSeeFamily(u, f, this.s.areas, acc))
+  }
+
+  private log(family_id: string, action: string, detail: string) {
+    this.s.history.push({ family_id, at: nowISO(), user_id: this.s.session, action, detail })
+  }
+
+  private recompute(f: Family) {
+    const orphans = this.s.members.filter((m) => m.family_id === f.id && m.is_orphan).length
+    f.members_count = Math.max(1, this.s.members.filter((m) => m.family_id === f.id).length)
+    f.need_score = needScore({ ...f, orphans }, this.s.categories).total
+  }
+
+  // ---------- الدخول ----------
+  async needsSetup() { return !this.s.users.some((u) => hasRole(u, 'admin')) }
+
+  async registerAdmin(m: { full_name: string; username: string; password: string }) {
+    if (!(await this.needsSetup())) throw new Error('حساب المدير اتعمل قبل كده — سجّل دخول')
+    this.checkNewAccount(m.username, m.password)
+    const u: AppUser = {
+      id: `u-${uid()}`, full_name: m.full_name.trim(), username: normalizeUsername(m.username),
+      phone: null, area_id: null, is_active: true, roles: [{ role: 'admin', area_id: null }],
+    }
+    this.s.users.push(u)
+    this.s.passwords[u.id] = m.password
+    this.s.session = u.id
+    this.save()
+    return u
+  }
+
+  async currentUser() {
+    const u = this.s.users.find((x) => x.id === this.s.session)
+    return u && u.is_active ? u : null
+  }
+
+  async signIn(username: string, password: string) {
+    await delay()
+    const u = this.s.users.find((x) => x.username === normalizeUsername(username))
+    if (!u || this.s.passwords[u.id] !== password) throw new Error('اسم المستخدم أو كلمة السر مش صح')
+    if (!u.is_active) throw new Error('الحساب ده موقوف — كلّم مدير الجمعية')
+    this.s.session = u.id
+    this.save()
+    return u
+  }
+
+  async signOut() { this.s.session = null; this.save() }
+
+  // ---------- الأعضاء ----------
+  async createMember(m: NewMember) {
+    this.admin()
+    this.checkNewAccount(m.username, m.password)
+    if (!m.full_name.trim()) throw new Error('اكتب اسم العضو')
+    const id = `u-${uid()}`
+    this.s.users.push({
+      id, full_name: m.full_name.trim(), username: normalizeUsername(m.username), phone: m.phone,
+      area_id: null, is_active: true, roles: m.roles,
+    })
+    this.s.passwords[id] = m.password
+    this.save()
+    return id
+  }
+
+  async updateMember(id: string, m: MemberUpdate) {
+    const me = this.admin()
+    if (id === me.id && (!m.is_active || !m.roles.some((r) => r.role === 'admin'))) throw new Error('مينفعش توقف حسابك أو تشيل منه صلاحية المدير')
+    const u = this.s.users.find((x) => x.id === id)!
+    Object.assign(u, { full_name: m.full_name.trim(), phone: m.phone, is_active: m.is_active, roles: m.roles })
+    this.save()
+  }
+
+  async resetPassword(id: string, password: string) {
+    this.admin()
+    const e = passwordError(password)
+    if (e) throw new Error(e)
+    this.s.passwords[id] = password
+    this.save()
+  }
+
+  async loadSampleData() {
+    this.admin()
+    this.s = mergeSample(this.s)
+    this.save()
+  }
+
+  async resetDemo() {
+    this.s = buildEmptyState()
+    try { localStorage.removeItem(KEY) } catch { /* ignore */ }
+    this.save()
+  }
+
+  // ---------- المرجعيات ----------
+  async listAreas() { return this.s.areas }
+  async saveArea(a: Partial<Area> & { name: string }) {
+    if (!hasRole(this.me(), 'admin')) throw new Error('تعديل المناطق للمدير فقط')
+    if (a.id) {
+      const x = this.s.areas.find((y) => y.id === a.id)!
+      Object.assign(x, a); this.save(); return x
+    }
+    const x: Area = { id: `a-${uid()}`, name: a.name, parent_id: a.parent_id ?? null }
+    this.s.areas.push(x); this.save(); return x
+  }
+  async listCategories() { return this.s.categories }
+  async getSettings() { return this.s.settings }
+  async saveSettings(st: Settings) {
+    if (!hasRole(this.me(), 'admin')) throw new Error('الإعدادات للمدير فقط')
+    this.s.settings = st; this.save()
+  }
+  async listUsers() { return this.s.users }
+
+  // ---------- الحالات ----------
+  async listFamilies(f: FamilyFilter) {
+    await delay()
+    let rows = this.visible(this.me())
+    if (f.q) {
+      const q = f.q.trim()
+      rows = rows.filter((x) => x.head_name.includes(q) || x.code.includes(q.toUpperCase()) ||
+        (x.national_id ?? '').includes(q) || x.phones.some((p) => p.includes(q)))
+    }
+    if (f.area_id) {
+      const sub = new Set([f.area_id, ...this.s.areas.filter((a) => a.parent_id === f.area_id).map((a) => a.id)])
+      rows = rows.filter((x) => x.area_id && sub.has(x.area_id))
+    }
+    if (f.category_id) rows = rows.filter((x) => x.category_ids.includes(f.category_id!))
+    if (f.status) rows = rows.filter((x) => x.status === f.status)
+    const sort = f.sort ?? 'need'
+    rows = [...rows].sort((a, b) =>
+      sort === 'need' ? b.need_score - a.need_score
+        : sort === 'name' ? a.head_name.localeCompare(b.head_name, 'ar')
+          : b.created_at.localeCompare(a.created_at))
+    const size = f.pageSize ?? 25
+    const page = f.page ?? 0
+    return { rows: rows.slice(page * size, page * size + size), total: rows.length }
+  }
+
+  async getFamily(id: string): Promise<FamilyFull | null> {
+    await delay()
+    const u = this.me()
+    const f = this.s.families.find((x) => x.id === id)
+    if (!f || !canSeeFamily(u, f, this.s.areas, this.access(u))) return null
+    const sensitiveOk = hasRole(u, 'admin', 'committee', 'researcher')
+    return {
+      ...f,
+      members: this.s.members.filter((m) => m.family_id === id).map((m) => (sensitiveOk ? m : { ...m, health_note: null })),
+      assessments: this.s.assessments.filter((a) => a.family_id === id).sort((a, b) => b.visit_date.localeCompare(a.visit_date)),
+      documents: this.s.documents.filter((d) => d.owner_id === id && (sensitiveOk || !d.is_sensitive)),
+      history: this.s.history.filter((h) => h.family_id === id).sort((a, b) => b.at.localeCompare(a.at)),
+      open_request: this.s.requests.find((r) => r.entity_id === id && r.status === 'open') ?? null,
+    }
+  }
+
+  async saveFamily(input: FamilyInput) {
+    const u = this.me()
+    const { members, ...data } = input
+    if (data.id) {
+      const f = this.s.families.find((x) => x.id === data.id)
+      if (!f || !canEditFamily(u, f, this.s.areas, this.access(u))) throw new Error('ليس لديك صلاحية تعديل هذه الحالة')
+      Object.assign(f, data)
+      this.recompute(f)
+      this.log(f.id, 'update', 'تعديل بيانات الحالة')
+      this.save()
+      return f.id
+    }
+    if (!hasRole(u, 'admin', 'supervisor', 'researcher')) throw new Error('ليس لديك صلاحية تسجيل حالات')
+    const dups = await this.findDuplicates(data.national_id, data.phones)
+    if (dups.some((d) => d.match === 'national_id')) throw new Error(`الرقم القومي مسجّل قبل كده في الحالة ${dups[0].code}`)
+    this.s.seq++
+    const id = `f-${uid()}`
+    const f: Family = {
+      ...data, id, code: `F-${String(this.s.seq).padStart(5, '0')}`, need_score: 0, status: 'new',
+      next_review_at: null, created_at: nowISO(), created_by: u.id,
+    }
+    this.s.families.push(f)
+    members.forEach((m) => this.s.members.push({ ...m, id: `m-${uid()}`, family_id: id }))
+    this.recompute(f)
+    this.log(id, 'create', 'تسجيل الحالة')
+    this.save()
+    return id
+  }
+
+  async setFamilyStatus(id: string, status: FamilyStatus, note?: string) {
+    const u = this.me()
+    const f = this.s.families.find((x) => x.id === id)!
+    if (!canEditFamily(u, f, this.s.areas, this.access(u))) throw new Error('ليس لديك صلاحية')
+    f.status = status
+    this.log(id, 'status', `تغيير الحالة إلى: ${statusText(status)}${note ? ` — ${note}` : ''}`)
+    this.save()
+  }
+
+  async findDuplicates(nationalId: string | null, phones: string[], excludeId?: string): Promise<Duplicate[]> {
+    const ps = new Set(phones.filter(Boolean))
+    const out: Duplicate[] = []
+    for (const f of this.s.families) {
+      if (f.id === excludeId) continue
+      if (nationalId && f.national_id === nationalId) out.push({ id: f.id, code: f.code, head_name: f.head_name, match: 'national_id' })
+      else if (f.phones.some((p) => ps.has(p))) out.push({ id: f.id, code: f.code, head_name: f.head_name, match: 'phone' })
+      if (out.length >= 10) break
+    }
+    return out
+  }
+
+  async saveMember(m: Parameters<Repo['saveMember']>[0]) {
+    const f = this.s.families.find((x) => x.id === m.family_id)!
+    const u = this.me()
+    if (!canEditFamily(u, f, this.s.areas, this.access(u))) throw new Error('ليس لديك صلاحية')
+    if (m.id) Object.assign(this.s.members.find((x) => x.id === m.id)!, m)
+    else this.s.members.push({ ...m, id: `m-${uid()}` })
+    this.recompute(f)
+    this.log(f.id, 'member', m.id ? `تعديل بيانات فرد: ${m.name}` : `إضافة فرد: ${m.name}`)
+    this.save()
+  }
+  async removeMember(id: string) {
+    const m = this.s.members.find((x) => x.id === id)!
+    this.s.members = this.s.members.filter((x) => x.id !== id)
+    const f = this.s.families.find((x) => x.id === m.family_id)!
+    this.recompute(f)
+    this.log(f.id, 'member', `حذف فرد: ${m.name}`)
+    this.save()
+  }
+
+  async addAssessment(a: Parameters<Repo['addAssessment']>[0]) {
+    const f = this.s.families.find((x) => x.id === a.family_id)!
+    this.s.assessments.push({ ...a, id: `as-${uid()}`, created_at: nowISO(), score: f.need_score })
+    if (f.status === 'new') f.status = 'researching'
+    this.s.tasks.filter((t) => t.family_id === f.id && t.type === 'research' && t.assignee_id === a.researcher_id && t.status !== 'done')
+      .forEach((t) => { t.status = 'done'; t.done_at = nowISO(); t.done_note = 'تم البحث' })
+    this.log(f.id, 'assessment', 'بحث اجتماعي ميداني')
+    this.save()
+  }
+
+  async addDocument(familyId: string, kind: string, file: File, sensitive: boolean): Promise<DocumentRec> {
+    const dataUrl = file.size < 1_500_000
+      ? await new Promise<string>((res) => { const fr = new FileReader(); fr.onload = () => res(fr.result as string); fr.readAsDataURL(file) })
+      : undefined
+    const d: DocumentRec = {
+      id: `d-${uid()}`, owner_id: familyId, kind, file_name: file.name, storage_path: `demo/${file.name}`,
+      is_sensitive: sensitive, created_at: nowISO(), created_by: this.s.session, data_url: dataUrl,
+    }
+    this.s.documents.push(d)
+    this.log(familyId, 'document', `رفع مستند: ${file.name}`)
+    this.save()
+    return d
+  }
+  async documentUrl(doc: DocumentRec) { return doc.data_url ?? '' }
+
+  // ---------- اللجنة ----------
+  private async required(urgent: boolean) {
+    const q = this.s.settings.quorum
+    const v = urgent ? q.urgent : q.normal
+    if (q.mode === 'percent') return Math.max(1, Math.ceil((await this.committeeSize()) * v / 100))
+    return Math.max(1, v)
+  }
+  async committeeSize() { return this.s.users.filter((u) => hasRole(u, 'committee')).length }
+
+  async submitForApproval(familyId: string, summary: string, urgent: boolean) {
+    const u = this.me()
+    const f = this.s.families.find((x) => x.id === familyId)!
+    if (!canEditFamily(u, f, this.s.areas, this.access(u))) throw new Error('ليس لديك صلاحية')
+    if (this.s.requests.some((r) => r.entity_id === familyId && r.status === 'open')) throw new Error('الحالة معروضة على اللجنة بالفعل')
+    f.status = 'pending_approval'
+    this.s.requests.push({
+      id: `rq-${uid()}`, entity_type: 'family', entity_id: familyId, title: `اعتماد حالة: ${f.head_name}`,
+      summary: summary || null, amount: null, is_urgent: urgent, required_votes: await this.required(urgent),
+      status: 'open', decided_at: null, opened_by: u.id, created_at: nowISO(), votes: [],
+    })
+    this.log(familyId, 'submitted', urgent ? 'رُفعت للجنة (عاجل)' : 'رُفعت للجنة')
+    this.save()
+  }
+
+  async listRequests(status: 'open' | 'closed') {
+    await delay()
+    return this.s.requests
+      .filter((r) => (status === 'open' ? r.status === 'open' : r.status !== 'open'))
+      .sort((a, b) => (status === 'open'
+        ? Number(b.is_urgent) - Number(a.is_urgent) || a.created_at.localeCompare(b.created_at)
+        : (b.decided_at ?? '').localeCompare(a.decided_at ?? '')))
+  }
+
+  async castVote(requestId: string, vote: VoteChoice, note: string) {
+    const u = this.me()
+    if (!hasRole(u, 'committee')) throw new Error('التصويت لأعضاء اللجنة فقط')
+    const r = this.s.requests.find((x) => x.id === requestId)!
+    if (r.status !== 'open') throw new Error('الطلب ده اتقفل')
+    r.votes = r.votes.filter((v) => v.member_id !== u.id)
+    r.votes.push({ member_id: u.id, vote, note: note || null, voted_at: nowISO() })
+    this.resolve(r)
+    this.save()
+  }
+
+  private resolve(r: ApprovalRequest) {
+    const yes = r.votes.filter((v) => v.vote === 'approve').length
+    const no = r.votes.filter((v) => v.vote === 'reject').length
+    const f = this.s.families.find((x) => x.id === r.entity_id)
+    if (yes >= r.required_votes) {
+      r.status = 'approved'; r.decided_at = nowISO()
+      if (f) {
+        f.status = 'approved'
+        const d = new Date(); d.setMonth(d.getMonth() + this.s.settings.review_months)
+        f.next_review_at = d.toISOString().slice(0, 10)
+        this.log(f.id, 'approved', `اعتمدتها اللجنة (${yes} أصوات)`)
+      }
+    } else if (no >= r.required_votes) {
+      r.status = 'rejected'; r.decided_at = nowISO()
+      if (f) { f.status = 'rejected'; this.log(f.id, 'rejected', `رفضتها اللجنة (${no} أصوات)`) }
+    }
+  }
+
+  // ---------- المتطوعين والمهام ----------
+  async listVolunteers() { return this.s.volunteers }
+  async saveVolunteer(v: Parameters<Repo['saveVolunteer']>[0]) {
+    if (!hasRole(this.me(), 'admin', 'supervisor')) throw new Error('ليس لديك صلاحية')
+    if (v.id) Object.assign(this.s.volunteers.find((x) => x.id === v.id)!, v)
+    else this.s.volunteers.push({ ...v, id: `v-${uid()}` })
+    this.save()
+  }
+
+  async listTasks(f: Parameters<Repo['listTasks']>[0]) {
+    await delay()
+    const u = this.me()
+    const manage = hasRole(u, 'admin', 'supervisor', 'auditor')
+    return this.s.tasks
+      .filter((t) => manage || t.assignee_id === u.id || t.assigned_by === u.id)
+      .filter((t) => !f.assignee_id || t.assignee_id === f.assignee_id)
+      .filter((t) => !f.family_id || t.family_id === f.family_id)
+      .filter((t) => !f.status || (f.status === 'open' ? t.status === 'new' || t.status === 'in_progress' : t.status === f.status))
+      .sort((a, b) => (a.due_at ?? '9999').localeCompare(b.due_at ?? '9999'))
+  }
+
+  async saveTask(t: Partial<Task> & { title: string }) {
+    const u = this.me()
+    if (!hasRole(u, 'admin', 'supervisor')) throw new Error('إسناد المهام للمدير والمشرفين')
+    if (t.id) Object.assign(this.s.tasks.find((x) => x.id === t.id)!, t)
+    else {
+      this.s.tasks.push({
+        id: `t-${uid()}`, type: 'general', details: null, assignee_id: null, assigned_by: u.id, due_at: null,
+        priority: 'normal', status: 'new', family_id: null, done_note: null, done_at: null, created_at: nowISO(), ...t,
+      })
+      if (t.family_id) this.log(t.family_id, 'task', `مهمة: ${t.title}`)
+    }
+    this.save()
+  }
+
+  async updateTaskStatus(id: string, status: Task['status'], note?: string) {
+    const u = this.me()
+    const t = this.s.tasks.find((x) => x.id === id)!
+    if (t.assignee_id !== u.id && !hasRole(u, 'admin', 'supervisor')) throw new Error('المهمة دي مش مسندة لك')
+    t.status = status
+    if (status === 'done') { t.done_at = nowISO(); t.done_note = note || null }
+    this.save()
+  }
+
+  // ---------- الاستيراد ----------
+  async importFamilies(fileName: string, rows: ImportRow[], skipDuplicates: boolean): Promise<ImportResult> {
+    const u = this.me()
+    if (!hasRole(u, 'admin', 'supervisor')) throw new Error('الاستيراد للمدير والمشرفين')
+    const batchId = `b-${uid()}`
+    const nids = new Map(this.s.families.filter((f) => f.national_id).map((f) => [f.national_id!, f]))
+    const phones = new Map<string, Family>()
+    this.s.families.forEach((f) => f.phones.forEach((p) => phones.set(p, f)))
+    const duplicates: ImportResult['duplicates'] = []
+    let imported = 0, invalid = 0
+    rows.forEach((row, i) => {
+      if (!row.head_name) { invalid++; return }
+      const ex = (row.national_id && nids.get(row.national_id)) || row.phones.map((p) => phones.get(p)).find(Boolean)
+      if (ex) {
+        duplicates.push({ row: i + 2, name: row.head_name, existing: `${ex.code} — ${ex.head_name}` })
+        if (skipDuplicates) return
+      }
+      const area = row.area_name ? this.s.areas.find((a) => a.name === row.area_name!.trim()) : undefined
+      const catIds = row.category_names
+        .map((n) => this.s.categories.find((c) => c.name === n.trim() || c.code === n.trim())?.id)
+        .filter((x): x is string => !!x)
+      this.s.seq++
+      const f: Family = {
+        id: `f-${uid()}`, code: `F-${String(this.s.seq).padStart(5, '0')}`, head_name: row.head_name,
+        national_id: row.national_id, phones: row.phones, address: row.address, landmark: null,
+        area_id: area?.id ?? null, members_count: Math.max(1, row.members_count), monthly_income: row.monthly_income,
+        income_source: null, housing: null, rent: 0, has_provider: false, need_score: 0, status: 'new',
+        next_review_at: null, notes: row.notes, category_ids: catIds, created_at: nowISO(), created_by: u.id,
+      }
+      f.need_score = needScore({ ...f, orphans: 0 }, this.s.categories).total
+      this.s.families.push(f)
+      if (f.national_id) nids.set(f.national_id, f)
+      f.phones.forEach((p) => phones.set(p, f))
+      this.log(f.id, 'import', `استيراد من ملف: ${fileName}`)
+      imported++
+    })
+    const batch = {
+      id: batchId, file_name: fileName, uploaded_by: u.id, rows_total: rows.length, rows_imported: imported,
+      rows_duplicate: duplicates.length, rows_invalid: invalid, created_at: nowISO(),
+    }
+    this.s.batches.unshift(batch)
+    this.save()
+    return { batch, duplicates }
+  }
+  async listImportBatches() { return this.s.batches }
+
+  // ---------- لوحة التحكم ----------
+  async dashboard(): Promise<DashboardStats> {
+    await delay()
+    const u = this.me()
+    const fams = this.visible(u)
+    const by_status = Object.fromEntries(
+      (['new', 'researching', 'pending_approval', 'approved', 'suspended', 'closed', 'rejected'] as FamilyStatus[])
+        .map((s) => [s, fams.filter((f) => f.status === s).length])) as Record<FamilyStatus, number>
+    const active = fams.filter((f) => f.status === 'approved')
+    const by_category = this.s.categories
+      .map((c) => ({ name: c.name, count: active.filter((f) => f.category_ids.includes(c.id)).length }))
+      .filter((x) => x.count > 0).sort((a, b) => b.count - a.count)
+    const by_area = this.s.areas.filter((a) => a.parent_id)
+      .map((a) => ({ name: a.name, count: active.filter((f) => f.area_id === a.id).length }))
+      .sort((a, b) => b.count - a.count)
+    const today = new Date().toISOString().slice(0, 10)
+    const open = this.s.requests.filter((r) => r.status === 'open')
+    return {
+      families_total: fams.length, by_status, by_category, by_area,
+      open_requests: open.length,
+      my_pending_votes: hasRole(u, 'committee') ? open.filter((r) => !r.votes.some((v) => v.member_id === u.id)).length : 0,
+      tasks_overdue: this.s.tasks.filter((t) => (t.status === 'new' || t.status === 'in_progress') && t.due_at && t.due_at < today).length,
+      my_open_tasks: this.s.tasks.filter((t) => t.assignee_id === u.id && (t.status === 'new' || t.status === 'in_progress')).length,
+      reviews_due: active.filter((f) => f.next_review_at && f.next_review_at <= today).length,
+    }
+  }
+}
+
+const statusText = (s: FamilyStatus) => ({
+  new: 'جديدة', researching: 'قيد البحث', pending_approval: 'بانتظار اللجنة', approved: 'معتمدة',
+  suspended: 'موقوفة مؤقتًا', closed: 'منتهية', rejected: 'مرفوضة',
+})[s]

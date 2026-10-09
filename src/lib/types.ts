@@ -1,0 +1,218 @@
+export type Role =
+  | 'admin' | 'committee' | 'supervisor' | 'researcher'
+  | 'distributor' | 'donor_officer' | 'treasurer' | 'auditor'
+
+export type FamilyStatus =
+  | 'new' | 'researching' | 'pending_approval' | 'approved' | 'suspended' | 'closed' | 'rejected'
+
+export type Housing = 'owned' | 'rented' | 'family' | 'other'
+export type TaskType = 'research' | 'follow_up' | 'distribution' | 'donor_follow_up' | 'purchase' | 'escort' | 'general'
+export type TaskStatus = 'new' | 'in_progress' | 'done' | 'cancelled'
+export type Priority = 'low' | 'normal' | 'high' | 'critical'
+export type VoteChoice = 'approve' | 'reject' | 'clarify'
+export type RequestStatus = 'open' | 'approved' | 'rejected' | 'withdrawn'
+
+export interface Area { id: string; name: string; parent_id: string | null }
+export interface Category { id: string; code: string; name: string }
+
+export interface UserRole { role: Role; area_id: string | null }
+export interface AppUser {
+  id: string
+  full_name: string
+  username: string
+  phone: string | null
+  area_id: string | null
+  is_active: boolean
+  roles: UserRole[]
+}
+
+export interface Family {
+  id: string
+  code: string
+  head_name: string
+  national_id: string | null
+  phones: string[]
+  address: string | null
+  landmark: string | null
+  area_id: string | null
+  members_count: number
+  monthly_income: number
+  income_source: string | null
+  housing: Housing | null
+  rent: number
+  has_provider: boolean
+  need_score: number
+  status: FamilyStatus
+  next_review_at: string | null
+  notes: string | null
+  category_ids: string[]
+  created_at: string
+  created_by: string | null
+}
+
+export interface FamilyMember {
+  id: string
+  family_id: string
+  name: string
+  relation: string
+  birth_date: string | null
+  is_orphan: boolean
+  health_note: string | null
+  education: string | null
+}
+
+export interface Assessment {
+  id: string
+  family_id: string
+  researcher_id: string
+  visit_date: string
+  answers: Record<string, string>
+  recommendation: string | null
+  score: number | null
+  created_at: string
+}
+
+export interface DocumentRec {
+  id: string
+  owner_id: string
+  kind: string
+  file_name: string
+  storage_path: string
+  is_sensitive: boolean
+  created_at: string
+  created_by: string | null
+  /** demo mode only: data URL preview */
+  data_url?: string
+}
+
+export interface HistoryEntry {
+  at: string
+  user_id: string | null
+  action: string
+  detail: string
+}
+
+export interface FamilyFull extends Family {
+  members: FamilyMember[]
+  assessments: Assessment[]
+  documents: DocumentRec[]
+  history: HistoryEntry[]
+  open_request: ApprovalRequest | null
+}
+
+export interface Vote { member_id: string; vote: VoteChoice; note: string | null; voted_at: string }
+export interface ApprovalRequest {
+  id: string
+  entity_type: 'family' | 'aid_plan' | 'urgent' | 'disbursement'
+  entity_id: string
+  title: string
+  summary: string | null
+  amount: number | null
+  is_urgent: boolean
+  required_votes: number
+  status: RequestStatus
+  decided_at: string | null
+  opened_by: string | null
+  created_at: string
+  votes: Vote[]
+}
+
+export interface Volunteer {
+  id: string
+  profile_id: string
+  skills: string[]
+  has_car: boolean
+  available_days: number[]
+  notes: string | null
+}
+
+export interface Task {
+  id: string
+  type: TaskType
+  title: string
+  details: string | null
+  assignee_id: string | null
+  assigned_by: string | null
+  due_at: string | null
+  priority: Priority
+  status: TaskStatus
+  family_id: string | null
+  done_note: string | null
+  done_at: string | null
+  created_at: string
+}
+
+export interface ImportBatch {
+  id: string
+  file_name: string
+  uploaded_by: string | null
+  rows_total: number
+  rows_imported: number
+  rows_duplicate: number
+  rows_invalid: number
+  created_at: string
+}
+
+export interface Quorum { mode: 'count' | 'percent'; normal: number; urgent: number }
+export interface Settings { quorum: Quorum; review_months: number }
+
+export interface FamilyFilter {
+  q?: string
+  area_id?: string
+  category_id?: string
+  status?: FamilyStatus | ''
+  sort?: 'need' | 'newest' | 'name'
+  page?: number
+  pageSize?: number
+}
+
+export type FamilyInput = Omit<Family, 'id' | 'code' | 'need_score' | 'status' | 'created_at' | 'created_by' | 'next_review_at'> & {
+  id?: string
+  members: Omit<FamilyMember, 'id' | 'family_id'>[]
+}
+
+export interface Duplicate { id: string; code: string; head_name: string; match: 'national_id' | 'phone' }
+
+export interface ImportRow {
+  head_name: string
+  national_id: string | null
+  phones: string[]
+  address: string | null
+  area_name: string | null
+  members_count: number
+  monthly_income: number
+  category_names: string[]
+  notes: string | null
+}
+
+export interface ImportResult {
+  batch: ImportBatch
+  duplicates: { row: number; name: string; existing: string }[]
+}
+
+export interface DashboardStats {
+  families_total: number
+  by_status: Record<FamilyStatus, number>
+  by_category: { name: string; count: number }[]
+  by_area: { name: string; count: number }[]
+  open_requests: number
+  my_pending_votes: number
+  tasks_overdue: number
+  my_open_tasks: number
+  reviews_due: number
+}
+
+export interface NewMember {
+  full_name: string
+  username: string
+  password: string
+  phone: string | null
+  roles: UserRole[]
+}
+
+export interface MemberUpdate {
+  full_name: string
+  phone: string | null
+  is_active: boolean
+  roles: UserRole[]
+}

@@ -1,0 +1,398 @@
+import { createClient, type SupabaseClient } from '@supabase/supabase-js'
+import { needScore } from '../needScore'
+import { areaSubtree } from '../permissions'
+import type {
+  AppUser, ApprovalRequest, Area, Category, DashboardStats, DocumentRec, Duplicate, Family, FamilyFilter,
+  FamilyFull, FamilyInput, FamilyStatus, ImportBatch, ImportResult, ImportRow, MemberUpdate, NewMember, Settings, Task,
+  Volunteer, VoteChoice,
+} from '../types'
+import { normalizeUsername, passwordError, usernameError, usernameToEmail } from '../accounts'
+import type { Repo } from './repo'
+
+const FAMILY_COLS = 'id,code,head_name,national_id,phones,address,landmark,area_id,members_count,monthly_income,income_source,housing,rent,has_provider,need_score,status,next_review_at,notes,created_at,created_by,family_categories(category_id)'
+
+type FamilyRow = Omit<Family, 'category_ids'> & { family_categories: { category_id: string }[] }
+const toFamily = ({ family_categories, ...f }: FamilyRow): Family =>
+  ({ ...f, monthly_income: Number(f.monthly_income), rent: Number(f.rent), category_ids: family_categories.map((c) => c.category_id) })
+
+function check<T>(r: { data: T; error: { message: string } | null }): NonNullable<T> {
+  if (r.error) throw new Error(r.error.message)
+  return r.data as NonNullable<T>
+}
+
+export class SupabaseRepo implements Repo {
+  readonly mode = 'supabase' as const
+  private sb: SupabaseClient
+  private areasCache: Area[] | null = null
+  private catsCache: Category[] | null = null
+
+  private url: string
+  private key: string
+
+  constructor(url: string, key: string) {
+    this.url = url
+    this.key = key
+    this.sb = createClient(url, key)
+  }
+
+  private async uid() {
+    const { data } = await this.sb.auth.getUser()
+    if (!data.user) throw new Error('سجّل الدخول الأول')
+    return data.user.id
+  }
+
+  /** ترجمة رسايل Supabase للعربي */
+  private authError(msg: string): Error {
+    if (/invalid login credentials/i.test(msg)) return new Error('اسم المستخدم أو كلمة السر مش صح')
+    if (/already registered|already exists/i.test(msg)) return new Error('اسم المستخدم ده محجوز — اختار اسم تاني')
+    if (/email not confirmed/i.test(msg)) return new Error('لازم تقفل "Confirm email" من إعدادات Supabase (شوف README)')
+    if (/signups not allowed|signup.*disabled/i.test(msg)) return new Error('التسجيل مقفول في Supabase — فعّل Email provider (شوف README)')
+    if (/rate limit/i.test(msg)) return new Error('محاولات كتير ورا بعض — استنى دقيقة وحاول تاني')
+    return new Error(msg)
+  }
+
+  // ---------- الدخول ----------
+  private async loadUser(id: string): Promise<AppUser | null> {
+    const p = await this.sb.from('profiles').select('id,full_name,username,phone,area_id,is_active').eq('id', id).maybeSingle()
+    if (!p.data) return null
+    const roles = check(await this.sb.from('user_roles').select('role,area_id').eq('user_id', id))
+    return { ...p.data, username: p.data.username ?? '', roles: roles as AppUser['roles'] }
+  }
+
+  async needsSetup() {
+    return check(await this.sb.rpc('needs_setup')) as boolean
+  }
+
+  async registerAdmin(m: { full_name: string; username: string; password: string }) {
+    const e = usernameError(m.username) ?? passwordError(m.password)
+    if (e) throw new Error(e)
+    if (!(await this.needsSetup())) throw new Error('حساب المدير اتعمل قبل كده — سجّل دخول')
+    const { data, error } = await this.sb.auth.signUp({
+      email: usernameToEmail(m.username), password: m.password,
+      options: { data: { full_name: m.full_name.trim(), username: normalizeUsername(m.username) } },
+    })
+    if (error) throw this.authError(error.message)
+    if (!data.session) throw new Error('الحساب اتعمل بس لازم تقفل "Confirm email" من إعدادات Supabase وبعدين تسجّل دخول (شوف README)')
+    const u = await this.loadUser(data.user!.id)
+    if (!u) throw new Error('حصلت مشكلة في إنشاء الملف — اتأكد إنك شغّلت setup.sql')
+    return u
+  }
+
+  async currentUser() {
+    const { data } = await this.sb.auth.getSession()
+    if (!data.session) return null
+    const u = await this.loadUser(data.session.user.id)
+    if (u && !u.is_active) { await this.sb.auth.signOut(); return null }
+    return u
+  }
+
+  async signIn(username: string, password: string) {
+    const { data, error } = await this.sb.auth.signInWithPassword({ email: usernameToEmail(username), password })
+    if (error) throw this.authError(error.message)
+    const u = await this.loadUser(data.user.id)
+    if (!u) throw new Error('الحساب موجود لكن مالوش ملف — كلّم مدير الجمعية')
+    if (!u.is_active) { await this.sb.auth.signOut(); throw new Error('الحساب ده موقوف — كلّم مدير الجمعية') }
+    return u
+  }
+
+  async signOut() { await this.sb.auth.signOut() }
+
+  // ---------- الأعضاء ----------
+  /**
+   * إضافة عضو من غير ما المدير يخرج من حسابه:
+   * عميل Supabase تاني مؤقت (من غير حفظ جلسة) بيعمل التسجيل، وبعدين المدير يدّي الأدوار.
+   */
+  async createMember(m: NewMember) {
+    const e = usernameError(m.username) ?? passwordError(m.password)
+    if (e) throw new Error(e)
+    if (!m.full_name.trim()) throw new Error('اكتب اسم العضو')
+    const temp = createClient(this.url, this.key, {
+      auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false, storageKey: 'athar-member-create' },
+    })
+    const { data, error } = await temp.auth.signUp({
+      email: usernameToEmail(m.username), password: m.password,
+      options: { data: { full_name: m.full_name.trim(), username: normalizeUsername(m.username), phone: m.phone } },
+    })
+    if (error) throw this.authError(error.message)
+    const id = data.user?.id
+    // Supabase بيرجّع user من غير identities لو الإيميل متسجّل قبل كده
+    if (!id || data.user?.identities?.length === 0) throw new Error('اسم المستخدم ده محجوز — اختار اسم تاني')
+    await temp.auth.signOut().catch(() => {})
+    if (m.roles.length) check(await this.sb.from('user_roles').insert(m.roles.map((r) => ({ ...r, user_id: id }))))
+    return id
+  }
+
+  async updateMember(id: string, m: MemberUpdate) {
+    const me = await this.uid()
+    if (id === me && (!m.is_active || !m.roles.some((r) => r.role === 'admin'))) throw new Error('مينفعش توقف حسابك أو تشيل منه صلاحية المدير')
+    check(await this.sb.from('profiles').update({ full_name: m.full_name.trim(), phone: m.phone, is_active: m.is_active }).eq('id', id))
+    check(await this.sb.from('user_roles').delete().eq('user_id', id))
+    if (m.roles.length) check(await this.sb.from('user_roles').insert(m.roles.map((r) => ({ ...r, user_id: id }))))
+  }
+
+  async resetPassword(id: string, password: string) {
+    const e = passwordError(password)
+    if (e) throw new Error(e)
+    check(await this.sb.rpc('admin_set_password', { p_user: id, p_password: password }))
+  }
+
+  // ---------- المرجعيات ----------
+  async listAreas() {
+    this.areasCache ??= check(await this.sb.from('areas').select('id,name,parent_id').is('deleted_at', null).order('name')) as Area[]
+    return this.areasCache
+  }
+  async saveArea(a: Partial<Area> & { name: string }) {
+    this.areasCache = null
+    const q = a.id
+      ? this.sb.from('areas').update({ name: a.name, parent_id: a.parent_id ?? null }).eq('id', a.id)
+      : this.sb.from('areas').insert({ name: a.name, parent_id: a.parent_id ?? null })
+    return check(await q.select('id,name,parent_id').single()) as Area
+  }
+  async listCategories() {
+    this.catsCache ??= check(await this.sb.from('categories').select('id,code,name').order('sort')) as Category[]
+    return this.catsCache
+  }
+  async getSettings(): Promise<Settings> {
+    const rows = check(await this.sb.from('settings').select('key,value')) as { key: string; value: unknown }[]
+    const get = (k: string) => rows.find((r) => r.key === k)?.value
+    return {
+      quorum: (get('quorum') as Settings['quorum']) ?? { mode: 'count', normal: 3, urgent: 2 },
+      review_months: Number(get('review_months') ?? 6),
+    }
+  }
+  async saveSettings(s: Settings) {
+    check(await this.sb.from('settings').upsert([
+      { key: 'quorum', value: s.quorum }, { key: 'review_months', value: s.review_months },
+    ]))
+  }
+  async listUsers() {
+    const profiles = check(await this.sb.from('profiles').select('id,full_name,username,phone,area_id,is_active').order('full_name'))
+    const roles = (await this.sb.from('user_roles').select('user_id,role,area_id')).data ?? []
+    return profiles.map((p) => ({
+      ...p, username: p.username ?? '',
+      roles: roles.filter((r) => r.user_id === p.id).map(({ role, area_id }) => ({ role, area_id })),
+    })) as AppUser[]
+  }
+
+  // ---------- الحالات ----------
+  async listFamilies(f: FamilyFilter) {
+    const size = f.pageSize ?? 25
+    const page = f.page ?? 0
+    const cols = f.category_id ? FAMILY_COLS.replace('family_categories(', 'family_categories!inner(') : FAMILY_COLS
+    let q = this.sb.from('families').select(cols, { count: 'exact' }).is('deleted_at', null)
+    if (f.q) {
+      const s = f.q.trim().replace(/[%,()]/g, '')
+      q = q.or(`head_name.ilike.%${s}%,code.ilike.%${s}%,national_id.ilike.%${s}%,phones.cs.{${s}}`)
+    }
+    if (f.area_id) q = q.in('area_id', [...areaSubtree(await this.listAreas(), f.area_id)])
+    if (f.category_id) q = q.eq('family_categories.category_id', f.category_id)
+    if (f.status) q = q.eq('status', f.status)
+    const sort = f.sort ?? 'need'
+    q = sort === 'need' ? q.order('need_score', { ascending: false })
+      : sort === 'name' ? q.order('head_name') : q.order('created_at', { ascending: false })
+    const res = await q.range(page * size, page * size + size - 1)
+    if (res.error) throw new Error(res.error.message)
+    return { rows: (res.data as unknown as FamilyRow[]).map(toFamily), total: res.count ?? 0 }
+  }
+
+  async getFamily(id: string): Promise<FamilyFull | null> {
+    const fr = await this.sb.from('families').select(FAMILY_COLS).eq('id', id).maybeSingle()
+    if (!fr.data) return null
+    const [members, assessments, documents, audit, req] = await Promise.all([
+      this.sb.from('family_members').select('*').eq('family_id', id).is('deleted_at', null).order('created_at'),
+      this.sb.from('assessments').select('*').eq('family_id', id).is('deleted_at', null).order('visit_date', { ascending: false }),
+      this.sb.from('documents').select('*').eq('owner_type', 'family').eq('owner_id', id).is('deleted_at', null).order('created_at', { ascending: false }),
+      this.sb.from('audit_log').select('at,user_id,action,old,new').eq('table_name', 'families').eq('row_id', id).order('at', { ascending: false }).limit(50),
+      this.sb.from('approval_requests').select('*, approvals(member_id,vote,note,voted_at)').eq('entity_id', id).eq('status', 'open').maybeSingle(),
+    ])
+    const history = (audit.data ?? []).map((h) => ({
+      at: h.at, user_id: h.user_id, action: h.action,
+      detail: h.action === 'insert' ? 'تسجيل الحالة'
+        : h.old?.status !== h.new?.status ? `تغيير الحالة: ${h.old?.status} ← ${h.new?.status}` : 'تعديل بيانات الحالة',
+    }))
+    return {
+      ...toFamily(fr.data as unknown as FamilyRow),
+      members: members.data ?? [], assessments: assessments.data ?? [],
+      documents: (documents.data ?? []).map((d) => ({ ...d, file_name: d.storage_path.split('/').pop()?.replace(/^[0-9a-f-]{36}-/, '') ?? d.storage_path })),
+      history,
+      open_request: req.data ? this.toRequest(req.data) : null,
+    }
+  }
+
+  async saveFamily(input: FamilyInput) {
+    const { members, category_ids, id, ...data } = input
+    const cats = await this.listCategories()
+    const orphans = members.filter((m) => m.is_orphan).length
+    const score = needScore({ ...data, category_ids, orphans }, cats).total
+    let familyId = id
+    if (familyId) {
+      check(await this.sb.from('families').update({ ...data, need_score: score }).eq('id', familyId))
+      check(await this.sb.from('family_categories').delete().eq('family_id', familyId))
+    } else {
+      const row = check(await this.sb.from('families')
+        .insert({ ...data, members_count: Math.max(1, members.length), need_score: score, created_by: await this.uid() })
+        .select('id').single())
+      familyId = row.id as string
+      if (members.length) check(await this.sb.from('family_members').insert(members.map((m) => ({ ...m, family_id: familyId }))))
+    }
+    if (category_ids.length) check(await this.sb.from('family_categories').insert(category_ids.map((c) => ({ family_id: familyId, category_id: c }))))
+    return familyId!
+  }
+
+  async setFamilyStatus(id: string, status: FamilyStatus) {
+    check(await this.sb.from('families').update({ status }).eq('id', id))
+  }
+
+  async findDuplicates(nationalId: string | null, phones: string[], excludeId?: string) {
+    const r = await this.sb.rpc('find_family_duplicates', { p_national_id: nationalId || null, p_phones: phones.filter(Boolean), p_exclude: excludeId ?? null })
+    return check(r) as Duplicate[]
+  }
+
+  private async refreshFamily(familyId: string) {
+    const fam = await this.getFamily(familyId)
+    if (!fam) return
+    const cats = await this.listCategories()
+    const orphans = fam.members.filter((m) => m.is_orphan).length
+    const members_count = Math.max(1, fam.members.length)
+    const need_score = needScore({ ...fam, members_count, orphans }, cats).total
+    await this.sb.from('families').update({ members_count, need_score }).eq('id', familyId)
+  }
+  async saveMember(m: Parameters<Repo['saveMember']>[0]) {
+    const { id, ...data } = m
+    check(await (id ? this.sb.from('family_members').update(data).eq('id', id) : this.sb.from('family_members').insert(data)))
+    await this.refreshFamily(m.family_id)
+  }
+  async removeMember(id: string) {
+    const row = check(await this.sb.from('family_members').update({ deleted_at: new Date().toISOString() }).eq('id', id).select('family_id').single())
+    await this.refreshFamily(row.family_id)
+  }
+
+  async addAssessment(a: Parameters<Repo['addAssessment']>[0]) {
+    check(await this.sb.from('assessments').insert({ ...a, created_by: await this.uid() }))
+  }
+
+  async addDocument(familyId: string, kind: string, file: File, sensitive: boolean): Promise<DocumentRec> {
+    const path = `families/${familyId}/${crypto.randomUUID()}-${file.name}`
+    check(await this.sb.storage.from('documents').upload(path, file))
+    const row = check(await this.sb.from('documents').insert({
+      owner_type: 'family', owner_id: familyId, kind, storage_path: path, is_sensitive: sensitive, created_by: await this.uid(),
+    }).select('*').single())
+    return { ...row, file_name: file.name }
+  }
+  async documentUrl(doc: DocumentRec) {
+    const r = await this.sb.storage.from('documents').createSignedUrl(doc.storage_path, 300)
+    return check(r).signedUrl
+  }
+
+  // ---------- اللجنة ----------
+  private toRequest(r: Record<string, unknown> & { approvals?: ApprovalRequest['votes'] }): ApprovalRequest {
+    const { approvals, ...rest } = r
+    return { ...(rest as unknown as ApprovalRequest), votes: approvals ?? [] }
+  }
+  async submitForApproval(familyId: string, summary: string, urgent: boolean) {
+    check(await this.sb.rpc('submit_family_for_approval', { p_family: familyId, p_summary: summary || null, p_urgent: urgent }))
+  }
+  async listRequests(status: 'open' | 'closed') {
+    let q = this.sb.from('approval_requests').select('*, approvals(member_id,vote,note,voted_at)')
+    q = status === 'open'
+      ? q.eq('status', 'open').order('is_urgent', { ascending: false }).order('created_at')
+      : q.neq('status', 'open').order('decided_at', { ascending: false }).limit(100)
+    return (check(await q) as Record<string, unknown>[]).map((r) => this.toRequest(r))
+  }
+  async castVote(requestId: string, vote: VoteChoice, note: string) {
+    const member_id = await this.uid()
+    check(await this.sb.from('approvals').upsert({ request_id: requestId, member_id, vote, note: note || null, voted_at: new Date().toISOString() }, { onConflict: 'request_id,member_id' }))
+  }
+  async committeeSize() { return check(await this.sb.rpc('committee_size')) as number }
+
+  // ---------- المتطوعين والمهام ----------
+  async listVolunteers() {
+    return check(await this.sb.from('volunteers').select('id,profile_id,skills,has_car,available_days,notes').is('deleted_at', null)) as Volunteer[]
+  }
+  async saveVolunteer(v: Parameters<Repo['saveVolunteer']>[0]) {
+    const { id, ...data } = v
+    check(await (id ? this.sb.from('volunteers').update(data).eq('id', id) : this.sb.from('volunteers').insert(data)))
+  }
+  async listTasks(f: Parameters<Repo['listTasks']>[0]) {
+    let q = this.sb.from('tasks').select('*').is('deleted_at', null)
+    if (f.assignee_id) q = q.eq('assignee_id', f.assignee_id)
+    if (f.family_id) q = q.eq('family_id', f.family_id)
+    if (f.status === 'open') q = q.in('status', ['new', 'in_progress'])
+    else if (f.status) q = q.eq('status', f.status)
+    return check(await q.order('due_at', { ascending: true, nullsFirst: false }).limit(500)) as Task[]
+  }
+  async saveTask(t: Partial<Task> & { title: string }) {
+    const { id, ...data } = t
+    if (id) check(await this.sb.from('tasks').update(data).eq('id', id))
+    else check(await this.sb.from('tasks').insert({ ...data, assigned_by: await this.uid() }))
+  }
+  async updateTaskStatus(id: string, status: Task['status'], note?: string) {
+    check(await this.sb.from('tasks').update({
+      status, ...(status === 'done' ? { done_at: new Date().toISOString(), done_note: note || null } : {}),
+    }).eq('id', id))
+  }
+
+  // ---------- الاستيراد ----------
+  async importFamilies(fileName: string, rows: ImportRow[], skipDuplicates: boolean): Promise<ImportResult> {
+    const me = await this.uid()
+    const [areas, cats] = await Promise.all([this.listAreas(), this.listCategories()])
+
+    // كشف التكرار مع الموجود في قاعدة البيانات (على دفعات)
+    const nids = [...new Set(rows.map((r) => r.national_id).filter((x): x is string => !!x))]
+    const existing = new Map<string, string>()
+    for (let i = 0; i < nids.length; i += 300) {
+      const part = check(await this.sb.from('families').select('code,head_name,national_id').in('national_id', nids.slice(i, i + 300)))
+      part.forEach((f) => existing.set(f.national_id!, `${f.code} — ${f.head_name}`))
+    }
+    const phones = [...new Set(rows.flatMap((r) => r.phones))]
+    const existingPhones = new Map<string, string>()
+    for (let i = 0; i < phones.length; i += 200) {
+      const part = check(await this.sb.from('families').select('code,head_name,phones').overlaps('phones', phones.slice(i, i + 200)))
+      part.forEach((f) => f.phones.forEach((p: string) => existingPhones.set(p, `${f.code} — ${f.head_name}`)))
+    }
+
+    const batch = check(await this.sb.from('import_batches').insert({ file_name: fileName, uploaded_by: me, rows_total: rows.length })
+      .select('*').single()) as ImportBatch
+    const duplicates: ImportResult['duplicates'] = []
+    const toInsert: { row: ImportRow; cats: string[] }[] = []
+    let invalid = 0
+    const seenNid = new Set<string>()
+    rows.forEach((row, i) => {
+      if (!row.head_name) { invalid++; return }
+      const ex = (row.national_id && (existing.get(row.national_id) ?? (seenNid.has(row.national_id) ? 'مكرر داخل نفس الملف' : undefined)))
+        || row.phones.map((p) => existingPhones.get(p)).find(Boolean)
+      if (ex) { duplicates.push({ row: i + 2, name: row.head_name, existing: ex }); if (skipDuplicates || ex === 'مكرر داخل نفس الملف') return }
+      if (row.national_id) seenNid.add(row.national_id)
+      const catIds = row.category_names.map((n) => cats.find((c) => c.name === n.trim() || c.code === n.trim())?.id).filter((x): x is string => !!x)
+      toInsert.push({ row, cats: catIds })
+    })
+
+    let imported = 0
+    for (let i = 0; i < toInsert.length; i += 200) {
+      const chunk = toInsert.slice(i, i + 200)
+      const inserted = check(await this.sb.from('families').insert(chunk.map(({ row, cats: ids }) => ({
+        head_name: row.head_name, national_id: row.national_id, phones: row.phones, address: row.address,
+        area_id: areas.find((a) => a.name === row.area_name?.trim())?.id ?? null,
+        members_count: Math.max(1, row.members_count), monthly_income: row.monthly_income, notes: row.notes,
+        need_score: needScore({ monthly_income: row.monthly_income, members_count: row.members_count, housing: null, rent: 0, has_provider: false, category_ids: ids, orphans: 0 }, cats).total,
+        import_batch_id: batch.id, created_by: me,
+      }))).select('id'))
+      const links = inserted.flatMap((f, k) => chunk[k].cats.map((c) => ({ family_id: f.id, category_id: c })))
+      if (links.length) check(await this.sb.from('family_categories').insert(links))
+      imported += inserted.length
+    }
+    const done = check(await this.sb.from('import_batches').update({ rows_imported: imported, rows_duplicate: duplicates.length, rows_invalid: invalid })
+      .eq('id', batch.id).select('*').single()) as ImportBatch
+    return { batch: done, duplicates }
+  }
+  async listImportBatches() {
+    return check(await this.sb.from('import_batches').select('*').order('created_at', { ascending: false }).limit(50)) as ImportBatch[]
+  }
+
+  // ---------- لوحة التحكم ----------
+  async dashboard(): Promise<DashboardStats> {
+    const d = check(await this.sb.rpc('dashboard_stats')) as DashboardStats
+    const empty = { new: 0, researching: 0, pending_approval: 0, approved: 0, suspended: 0, closed: 0, rejected: 0 }
+    return { ...d, by_status: { ...empty, ...d.by_status } }
+  }
+}
