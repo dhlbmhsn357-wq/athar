@@ -2,7 +2,7 @@ import type {
   AppUser, ApprovalRequest, Area, Assessment, Category, DashboardStats, DocumentRec, Duplicate, Family,
   FamilyFilter, FamilyFull, FamilyInput, FamilyMember, ImportBatch, ImportResult, ImportRow, MemberUpdate, NewMember,
   Settings, Task, TaskStatus, Volunteer, VoteChoice,
-  Donation, DonorInput, DonorRow, MonthSummary, PayMethod, Receipt,
+  Donation, DonorInput, DonorRow, MonthReport, MonthSummary, PayMethod, Receipt,
 } from '../types'
 
 /**
@@ -84,6 +84,9 @@ export interface Repo {
   waiveDue(dueId: string, note: string): Promise<void>
   listDonations(period: string): Promise<(Donation & { donor_name: string })[]>
   getReceipt(donationId: string): Promise<Receipt | null>
+
+  /** بيانات التقرير الشهري */
+  monthReport(period: string): Promise<MonthReport>
 
   // لوحة التحكم
   dashboard(): Promise<DashboardStats>

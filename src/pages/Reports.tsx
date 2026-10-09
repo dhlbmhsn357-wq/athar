@@ -1,0 +1,345 @@
+import { FileSpreadsheet, Printer } from 'lucide-react'
+import { useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
+import { Pairs, Section, Sheet, Stats, Table } from '../components/ReportSheet'
+import { Button, Empty, ErrorBox, Loading, PageHeader } from '../components/ui'
+import { repo } from '../lib/db'
+import { downloadWorkbook } from '../lib/export/excel'
+import { HOUSING_LABEL, STATUS_LABEL, STATUS_ORDER, date, money } from '../lib/labels'
+import { areaName, useApp, userName } from '../lib/store'
+import { useAction, useAsync } from '../lib/useAsync'
+import { periodLabel } from '../lib/whatsapp'
+
+const thisMonth = () => new Date().toISOString().slice(0, 7)
+const recentMonths = () => {
+  const d = new Date()
+  return Array.from({ length: 18 }, (_, i) => new Date(d.getFullYear(), d.getMonth() - i, 1).toISOString().slice(0, 7))
+}
+
+export default function Reports() {
+  const [sp, setSp] = useSearchParams()
+  const family = sp.get('family')
+  const [period, setPeriod] = useState(sp.get('period') ?? thisMonth())
+
+  return (
+    <div>
+      <PageHeader
+        title="التقارير"
+        sub={family ? 'تقرير حالة' : `تقرير شهر ${periodLabel(period)}`}
+        actions={
+          <div className="no-print flex flex-wrap gap-2">
+            {!family && (
+              <select className="field w-auto" value={period} aria-label="الشهر"
+                onChange={(e) => { setPeriod(e.target.value); setSp({ period: e.target.value }, { replace: true }) }}>
+                {recentMonths().map((m) => <option key={m} value={m}>{periodLabel(m)}</option>)}
+              </select>
+            )}
+            {family && <Button onClick={() => setSp({}, { replace: true })}>التقرير الشهري</Button>}
+          </div>
+        }
+      />
+      {family ? <CaseReport id={family} /> : <MonthReport period={period} />}
+    </div>
+  )
+}
+
+function Toolbar({ onExcel, busy }: { onExcel: () => void; busy: boolean }) {
+  return (
+    <div className="no-print mb-5 flex flex-wrap gap-2">
+      <Button kind="primary" onClick={() => window.print()}>
+        <Printer className="h-4 w-4" /> طباعة / حفظ PDF
+      </Button>
+      <Button busy={busy} onClick={onExcel}>
+        <FileSpreadsheet className="h-4 w-4" /> تحميل Excel
+      </Button>
+      <p className="w-full text-xs text-ink-faint">
+        زرار الطباعة بيفتح نافذة المتصفح — اختار «حفظ كـ PDF» عشان تطلع نسخة جاهزة للإرسال.
+      </p>
+    </div>
+  )
+}
+
+// ============================================================
+// التقرير الشهري
+// ============================================================
+function MonthReport({ period }: { period: string }) {
+  const org = useApp((s) => s.settings?.org_name) ?? 'الجمعية'
+  const rep = useAsync(() => repo.monthReport(period), [period])
+  const sum = useAsync(() => repo.monthSummary(period), [period])
+  const donations = useAsync(() => repo.listDonations(period), [period])
+  const { busy, act } = useAction()
+
+  const r = rep.data
+  const s = sum.data
+  if (rep.error) return <ErrorBox text={rep.error} retry={rep.reload} />
+  if (!r || !s) return <Loading />
+
+  const outstanding = Math.max(0, s.expected - s.collected)
+  const collected = donations.data?.filter((d) => !d.cancelled_reason) ?? []
+
+  const excel = () => act(async () => {
+    await downloadWorkbook(`تقرير-${period}`, [
+      {
+        name: 'ملخص الشهر',
+        title: `التقرير الشهري — ${periodLabel(period)}`,
+        subtitle: org,
+        summary: [
+          ['حالات اتسجلت الشهر ده', r.new_cases],
+          ['حالات اعتمدتها اللجنة', r.approved_cases],
+          ['حالات اترفضت', r.rejected_cases],
+          ['أبحاث ميدانية اتعملت', r.assessments_done],
+          ['مهام اتقفلت', r.tasks_done],
+          ['إجمالي الحالات المسجلة', r.families_total],
+          ['المستحق من المتبرعين', Math.round(s.expected)],
+          ['المحصّل', Math.round(s.collected)],
+          ['المتبقي', Math.round(outstanding)],
+          ['تبرعات لمرة واحدة', Math.round(s.one_off)],
+          ['متبرعين متأخرين', s.late],
+        ],
+        sections: [
+          {
+            heading: 'الحالات حسب الوضع',
+            columns: [{ header: 'الوضع', key: 'k', width: 24 }, { header: 'العدد', key: 'v', width: 12 }],
+            rows: STATUS_ORDER.map((st) => ({ k: STATUS_LABEL[st], v: r.by_status[st] ?? 0 })),
+          },
+          {
+            heading: 'الحالات المعتمدة حسب التصنيف',
+            columns: [{ header: 'التصنيف', key: 'name', width: 26 }, { header: 'العدد', key: 'count', width: 12 }],
+            rows: r.by_category,
+          },
+          {
+            heading: 'الحالات المعتمدة حسب المنطقة',
+            columns: [{ header: 'المنطقة', key: 'name', width: 26 }, { header: 'العدد', key: 'count', width: 12 }],
+            rows: r.by_area,
+          },
+          {
+            heading: 'أشد الحالات احتياجًا',
+            columns: [
+              { header: 'الكود', key: 'code', width: 14 },
+              { header: 'رب/ربة الأسرة', key: 'name', width: 30 },
+              { header: 'درجة الاحتياج', key: 'score', width: 16 },
+            ],
+            rows: r.top_need,
+          },
+        ],
+      },
+      {
+        name: 'التحصيل',
+        title: `تحصيل ${periodLabel(period)}`,
+        subtitle: org,
+        summary: [['عدد عمليات التحصيل', collected.length], ['الإجمالي', Math.round(collected.reduce((a, d) => a + d.amount, 0))]],
+        sections: [{
+          heading: 'تفاصيل التحصيل',
+          columns: [
+            { header: 'رقم الإيصال', key: 'receipt_no', width: 14 },
+            { header: 'المتبرع', key: 'donor_name', width: 30 },
+            { header: 'المبلغ', key: 'amount', width: 16, money: true },
+            { header: 'طريقة الدفع', key: 'method', width: 16 },
+            { header: 'التاريخ', key: 'day', width: 16 },
+          ],
+          rows: collected.map((d) => ({
+            receipt_no: d.receipt_no, donor_name: d.donor_name, amount: d.amount,
+            method: ({ cash: 'نقدي', instapay: 'إنستاباي', wallet: 'محفظة', bank: 'بنك' })[d.method],
+            day: new Date(d.received_at).toLocaleDateString('ar-EG'),
+          })),
+        }],
+      },
+    ])
+  })
+
+  return (
+    <>
+      <Toolbar onExcel={excel} busy={busy} />
+      <Sheet org={org} title={`التقرير الشهري — ${periodLabel(period)}`} subtitle="تقرير دوري عن الحالات والتحصيل">
+        <Section title="حركة الشهر">
+          <Stats items={[
+            { label: 'حالات اتسجلت', value: r.new_cases },
+            { label: 'اعتمدتها اللجنة', value: r.approved_cases, tone: 'ok' },
+            { label: 'أبحاث ميدانية', value: r.assessments_done },
+            { label: 'مهام اتقفلت', value: r.tasks_done },
+          ]} />
+        </Section>
+
+        <Section title="التحصيل">
+          <Stats items={[
+            { label: 'المستحق', value: money(s.expected) },
+            { label: 'المحصّل', value: money(s.collected), tone: 'ok' },
+            { label: 'المتبقي', value: money(outstanding), tone: outstanding > 0 ? 'gold' : undefined },
+            { label: 'متبرعين متأخرين', value: s.late, tone: s.late ? 'bad' : undefined },
+          ]} />
+          {s.one_off > 0 && (
+            <p className="mt-3 text-sm text-ink-soft">
+              وكمان <b className="num">{money(s.one_off)}</b> تبرعات لمرة واحدة من غير تعهد شهري.
+            </p>
+          )}
+        </Section>
+
+        <Section title="الحالات حسب الوضع">
+          <Table head={['الوضع', 'العدد']} align={['r', 'l']}
+            rows={STATUS_ORDER.map((st) => [STATUS_LABEL[st], r.by_status[st] ?? 0])} />
+        </Section>
+
+        {r.by_category.length > 0 && (
+          <Section title="الحالات المعتمدة حسب التصنيف">
+            <Table head={['التصنيف', 'العدد']} align={['r', 'l']} rows={r.by_category.map((c) => [c.name, c.count])} />
+          </Section>
+        )}
+
+        {r.by_area.length > 0 && (
+          <Section title="الحالات المعتمدة حسب المنطقة">
+            <Table head={['المنطقة', 'العدد']} align={['r', 'l']} rows={r.by_area.map((c) => [c.name, c.count])} />
+          </Section>
+        )}
+
+        {r.top_need.length > 0 && (
+          <Section title="أشد الحالات احتياجًا">
+            <Table head={['الكود', 'رب/ربة الأسرة', 'درجة الاحتياج']} align={['r', 'r', 'l']}
+              rows={r.top_need.map((t) => [t.code, t.name, t.score])} />
+          </Section>
+        )}
+
+        {collected.length > 0 && (
+          <Section title="تفاصيل التحصيل">
+            <Table head={['الإيصال', 'المتبرع', 'المبلغ', 'التاريخ']} align={['r', 'r', 'l', 'l']}
+              rows={collected.map((d) => [`#${d.receipt_no}`, d.donor_name, money(d.amount), new Date(d.received_at).toLocaleDateString('ar-EG')])} />
+          </Section>
+        )}
+      </Sheet>
+    </>
+  )
+}
+
+// ============================================================
+// تقرير حالة
+// ============================================================
+function CaseReport({ id }: { id: string }) {
+  const org = useApp((s) => s.settings?.org_name) ?? 'الجمعية'
+  const categories = useApp((s) => s.categories)
+  const { data: f, loading, error, reload } = useAsync(() => repo.getFamily(id), [id])
+  const { busy, act } = useAction()
+
+  if (error) return <ErrorBox text={error} retry={reload} />
+  if (loading && !f) return <Loading />
+  if (!f) return <Empty title="الحالة مش موجودة" />
+
+  const catNames = f.category_ids.map((c) => categories.find((x) => x.id === c)?.name).filter(Boolean).join('، ')
+  const perCapita = f.monthly_income / Math.max(1, f.members_count)
+
+  const excel = () => act(async () => {
+    await downloadWorkbook(`حالة-${f.code}`, [{
+      name: 'الحالة',
+      title: `تقرير حالة — ${f.head_name}`,
+      subtitle: `${org} · ${f.code}`,
+      summary: [
+        ['الكود', f.code], ['رب/ربة الأسرة', f.head_name],
+        ['الرقم القومي', f.national_id ?? '—'], ['التليفون', f.phones.join(' / ') || '—'],
+        ['المنطقة', areaName(f.area_id)], ['العنوان', f.address ?? '—'],
+        ['عدد الأفراد', f.members_count], ['الدخل الشهري', Math.round(f.monthly_income)],
+        ['الدخل للفرد', Math.round(perCapita)],
+        ['السكن', f.housing ? HOUSING_LABEL[f.housing] : '—'],
+        ['الإيجار', Math.round(f.rent)],
+        ['عائل قادر على العمل', f.has_provider ? 'يوجد' : 'لا يوجد'],
+        ['التصنيف', catNames || '—'],
+        ['درجة الاحتياج', f.need_score], ['الوضع', STATUS_LABEL[f.status]],
+        ['إعادة التقييم', f.next_review_at ? date(f.next_review_at) : '—'],
+      ],
+      sections: [
+        {
+          heading: 'أفراد الأسرة',
+          columns: [
+            { header: 'الاسم', key: 'name', width: 28 }, { header: 'صلة القرابة', key: 'relation', width: 16 },
+            { header: 'تاريخ الميلاد', key: 'birth', width: 16 }, { header: 'يتيم', key: 'orphan', width: 10 },
+            { header: 'التعليم', key: 'education', width: 20 },
+          ],
+          rows: f.members.map((m) => ({
+            name: m.name, relation: m.relation, birth: m.birth_date ?? '—',
+            orphan: m.is_orphan ? 'نعم' : '—', education: m.education ?? '—',
+          })),
+        },
+        {
+          heading: 'البحث الاجتماعي',
+          columns: [
+            { header: 'تاريخ الزيارة', key: 'visit', width: 18 },
+            { header: 'الباحث', key: 'who', width: 26 },
+            { header: 'التوصية', key: 'rec', width: 44 },
+          ],
+          rows: f.assessments.map((a) => ({
+            visit: a.visit_date, who: userName(a.researcher_id), rec: a.recommendation ?? '—',
+          })),
+        },
+      ],
+    }])
+  })
+
+  return (
+    <>
+      <Toolbar onExcel={excel} busy={busy} />
+      <Sheet org={org} title={`تقرير حالة — ${f.head_name}`} subtitle={`ملف رقم ${f.code}`}>
+        <Section title="البيانات الأساسية">
+          <Pairs rows={[
+            ['الكود', <bdi dir="ltr" className="num" key="c">{f.code}</bdi>],
+            ['الوضع', STATUS_LABEL[f.status]],
+            ['الرقم القومي', f.national_id ? <bdi dir="ltr" className="num" key="n">{f.national_id}</bdi> : '—'],
+            ['التليفون', f.phones.length ? <bdi dir="ltr" className="num" key="p">{f.phones.join(' / ')}</bdi> : '—'],
+            ['المنطقة', areaName(f.area_id)],
+            ['العنوان', f.address || '—'],
+            ['علامة مميزة', f.landmark || '—'],
+            ['تاريخ التسجيل', date(f.created_at)],
+          ]} />
+        </Section>
+
+        <Section title="الوضع الاقتصادي">
+          <Stats items={[
+            { label: 'عدد الأفراد', value: f.members_count },
+            { label: 'الدخل الشهري', value: money(f.monthly_income) },
+            { label: 'الدخل للفرد', value: money(perCapita), tone: perCapita < 500 ? 'bad' : undefined },
+            { label: 'درجة الاحتياج', value: `${f.need_score.toLocaleString('ar-EG')} / ١٠٠`, tone: f.need_score >= 70 ? 'bad' : 'gold' },
+          ]} />
+          <div className="mt-3">
+            <Pairs rows={[
+              ['مصدر الدخل', f.income_source || '—'],
+              ['السكن', f.housing ? `${HOUSING_LABEL[f.housing]}${f.housing === 'rented' ? ` — ${money(f.rent)}` : ''}` : '—'],
+              ['عائل قادر على العمل', f.has_provider ? 'يوجد' : 'لا يوجد'],
+              ['التصنيف', catNames || '—'],
+            ]} />
+          </div>
+        </Section>
+
+        <Section title={`أفراد الأسرة (${f.members.length.toLocaleString('ar-EG')})`}>
+          <Table head={['الاسم', 'صلة القرابة', 'تاريخ الميلاد', 'ملاحظات']} align={['r', 'r', 'l', 'r']}
+            rows={f.members.map((m) => [
+              m.name, m.relation, m.birth_date ? date(m.birth_date) : '—',
+              [m.is_orphan ? 'يتيم' : '', m.education ?? ''].filter(Boolean).join(' · ') || '—',
+            ])} />
+        </Section>
+
+        {f.assessments.length > 0 && (
+          <Section title="البحث الاجتماعي">
+            <Table head={['تاريخ الزيارة', 'الباحث', 'التوصية']} align={['l', 'r', 'r']}
+              rows={f.assessments.map((a) => [date(a.visit_date), userName(a.researcher_id), a.recommendation ?? '—'])} />
+          </Section>
+        )}
+
+        {f.documents.length > 0 && (
+          <Section title="المستندات المرفقة">
+            <Table head={['المستند', 'أرفقه', 'التاريخ']} align={['r', 'r', 'l']}
+              rows={f.documents.map((d) => [d.file_name, userName(d.created_by), date(d.created_at)])} />
+          </Section>
+        )}
+
+        {f.notes && (
+          <Section title="ملاحظات">
+            <p className="whitespace-pre-line text-sm leading-relaxed">{f.notes}</p>
+          </Section>
+        )}
+
+        {f.history.length > 0 && (
+          <Section title="سجل الحالة">
+            <Table head={['الإجراء', 'بواسطة', 'التاريخ']} align={['r', 'r', 'l']}
+              rows={f.history.slice(0, 12).map((h) => [h.detail, h.user_id ? userName(h.user_id) : 'النظام', date(h.at)])} />
+          </Section>
+        )}
+      </Sheet>
+    </>
+  )
+}

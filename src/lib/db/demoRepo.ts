@@ -4,7 +4,7 @@ import { canEditFamily, canSeeFamily, hasRole, supervisedAreas, type FamilyAcces
 import type {
   AppUser, ApprovalRequest, Area, DashboardStats, DocumentRec, Duplicate, Family, FamilyFilter, FamilyFull,
   FamilyInput, FamilyStatus, ImportResult, ImportRow, Settings, Task, VoteChoice,
-  DonorInput, DonorRow, MonthSummary, Receipt,
+  DonorInput, DonorRow, MonthReport, MonthSummary, Receipt,
 } from '../types'
 import { normalizeUsername, passwordError, usernameError } from '../accounts'
 import type { MemberUpdate, NewMember } from '../types'
@@ -709,6 +709,52 @@ export class DemoRepo implements Repo {
       org_name: this.s.settings.org_name,
       received_by: this.s.session,
       period: alloc ? this.s.dues.find((d) => d.id === alloc.due_id)?.period ?? null : null,
+    }
+  }
+
+
+  async monthReport(period: string): Promise<MonthReport> {
+    const inMonth = (iso: string | null | undefined) => !!iso && iso.slice(0, 7) === period
+    const empty = { new: 0, researching: 0, pending_approval: 0, approved: 0, suspended: 0, closed: 0, rejected: 0 }
+    const byStatus = { ...empty }
+    for (const f of this.s.families) byStatus[f.status]++
+
+    const count = (pick: (f: (typeof this.s.families)[number]) => string | null) => {
+      const m = new Map<string, number>()
+      for (const f of this.s.families) {
+        if (f.status !== 'approved') continue
+        const k = pick(f)
+        if (k) m.set(k, (m.get(k) ?? 0) + 1)
+      }
+      return [...m].map(([name, c]) => ({ name, count: c })).sort((a, b) => b.count - a.count)
+    }
+
+    return {
+      period,
+      new_cases: this.s.families.filter((f) => inMonth(f.created_at)).length,
+      approved_cases: this.s.requests.filter((r) => r.status === 'approved' && inMonth(r.decided_at)).length,
+      rejected_cases: this.s.requests.filter((r) => r.status === 'rejected' && inMonth(r.decided_at)).length,
+      assessments_done: this.s.assessments.filter((a) => inMonth(a.visit_date)).length,
+      tasks_done: this.s.tasks.filter((t) => t.status === 'done' && inMonth(t.done_at)).length,
+      families_total: this.s.families.length,
+      by_status: byStatus,
+      by_category: (() => {
+        const m = new Map<string, number>()
+        for (const f of this.s.families) {
+          if (f.status !== 'approved') continue
+          for (const c of f.category_ids) {
+            const name = this.s.categories.find((x) => x.id === c)?.name
+            if (name) m.set(name, (m.get(name) ?? 0) + 1)
+          }
+        }
+        return [...m].map(([name, c]) => ({ name, count: c })).sort((a, b) => b.count - a.count)
+      })(),
+      by_area: count((f) => this.s.areas.find((a) => a.id === f.area_id)?.name ?? null),
+      top_need: [...this.s.families]
+        .filter((f) => f.status === 'approved')
+        .sort((a, b) => b.need_score - a.need_score)
+        .slice(0, 10)
+        .map((f) => ({ code: f.code, name: f.head_name, score: f.need_score })),
     }
   }
 

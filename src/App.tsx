@@ -14,6 +14,7 @@ import Families from './pages/Families'
 import ImportPage from './pages/Import'
 import Login from './pages/Login'
 import Members from './pages/Members'
+import Reports from './pages/Reports'
 import MyTasks from './pages/MyTasks'
 import SettingsPage from './pages/Settings'
 import Tasks from './pages/Tasks'
@@ -54,6 +55,7 @@ export default function App() {
           <Route path="/members" element={<Only when={(u) => hasRole(u, 'admin')}><Members /></Only>} />
           <Route path="/volunteers" element={<Navigate to="/members" replace />} />
           <Route path="/import" element={<Only when={can.import}><ImportPage /></Only>} />
+          <Route path="/reports" element={<Only when={can.reports}><Reports /></Only>} />
           <Route path="/settings" element={<Only when={can.settings}><SettingsPage /></Only>} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>

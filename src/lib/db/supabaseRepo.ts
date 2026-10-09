@@ -6,7 +6,7 @@ import type {
   AppUser, ApprovalRequest, Area, Category, DashboardStats, DocumentRec, Duplicate, Family, FamilyFilter,
   FamilyFull, FamilyInput, FamilyStatus, ImportBatch, ImportResult, ImportRow, MemberUpdate, NewMember, Settings, Task,
   Volunteer, VoteChoice,
-  Donation, Donor, DonorInput, DonorRow, MonthSummary, Pledge, PledgeDue, Receipt,
+  Donation, Donor, DonorInput, DonorRow, MonthReport, MonthSummary, Pledge, PledgeDue, Receipt,
 } from '../types'
 import { normalizeUsername, passwordError, usernameError, usernameToEmail } from '../accounts'
 import type { Repo } from './repo'
@@ -461,6 +461,10 @@ export class SupabaseRepo implements Repo {
   }
   async listImportBatches() {
     return check(await this.sb.from('import_batches').select('*').order('created_at', { ascending: false }).limit(50)) as ImportBatch[]
+  }
+
+  async monthReport(period: string) {
+    return check(await this.sb.rpc('month_report', { p_period: period })) as MonthReport
   }
 
   // ---------- لوحة التحكم ----------

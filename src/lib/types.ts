@@ -306,3 +306,17 @@ export interface Receipt {
   received_by: string | null
   period: string | null
 }
+
+export interface MonthReport {
+  period: string
+  new_cases: number
+  approved_cases: number
+  rejected_cases: number
+  assessments_done: number
+  tasks_done: number
+  families_total: number
+  by_status: Record<FamilyStatus, number>
+  by_category: { name: string; count: number }[]
+  by_area: { name: string; count: number }[]
+  top_need: { code: string; name: string; score: number }[]
+}
