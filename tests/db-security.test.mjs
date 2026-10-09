@@ -24,6 +24,9 @@ await db.exec(fs.readFileSync(`${root}/supabase/setup.sql`, 'utf8'))
 // نفس الصلاحيات اللي Supabase بتديها للأدوار دي
 await db.exec(`grant usage on schema public, auth to authenticated, anon;
   grant all on all tables in schema public to authenticated, anon;
+  -- المنحة الشاملة بتلغي الـ revoke اللي في 0008، فبنرجّعه عشان نطابق Supabase
+  revoke execute on all functions in schema public from public, anon;
+  grant execute on function needs_setup() to anon;
   grant all on all sequences in schema public to authenticated, anon;
   grant all on auth._uid to authenticated, anon;
   grant usage on schema storage to authenticated, anon;
@@ -233,6 +236,38 @@ console.log('\n— سجل التدقيق')
 await root_('')
 ok((await one(`select count(*)::int n from audit_log where table_name='profiles'`)).n > 0, 'profile changes are audited')
 ok((await one(`select count(*)::int n from audit_log where table_name='documents'`)).n > 0, 'documents are audited')
+
+console.log('\n— الدوال المكشوفة على الإنترنت (RPC)')
+// PostgREST بيعرض أي دالة في public كـ endpoint، وPostgres بيدّي EXECUTE لـ PUBLIC
+// تلقائيًا. الزائر المجهول مالوش غير الدالة اللي شاشة أول تشغيل محتاجاها.
+await db.exec('reset role')
+await db.exec('set role anon')
+ok((await one(`select needs_setup() v`)).v === false, 'anon لسه يقدر ينادي needs_setup')
+for (const [fn, call] of [
+  ['find_family_duplicates', `select * from find_family_duplicates('29001011234567', '{}')`],
+  ['committee_size', `select committee_size()`],
+  ['required_votes', `select required_votes(false)`],
+  ['review_months', `select review_months()`],
+  ['compute_need_score', `select compute_need_score(0,1,null,0,false,'{}',0)`],
+  ['ar_norm', `select ar_norm('x')`],
+  ['is_member', `select is_member()`],
+  ['has_role', `select has_role('admin')`],
+]) {
+  let blocked = false
+  try { await db.query(call) } catch (e) { blocked = e.code === '42501' }
+  ok(blocked, `anon cannot call ${fn}`)
+}
+
+// كشف التكرار بيتخطّى الـ RLS بالتصميم، فلازم يبقى محصور على اللي بيسجّل حالات
+const dup = `select * from find_family_duplicates('29001011234567', '{}')`
+await as(1)
+await allow('the admin can check for duplicates', dup)
+await as(3)
+await allow('a researcher can check for duplicates', dup)
+await as(4)
+await deny('a distributor cannot probe national ids for beneficiary names', dup)
+await as(5)
+await deny('a committee member cannot probe national ids either', dup)
 
 console.log(fails ? `\n${fails} FAILED` : '\nALL PASSED')
 process.exit(fails ? 1 : 0)

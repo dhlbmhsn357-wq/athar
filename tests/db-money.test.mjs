@@ -22,6 +22,11 @@ await db.exec(`
 await db.exec(fs.readFileSync(`${root}/supabase/setup.sql`, 'utf8'))
 await db.exec(`grant usage on schema public, auth to authenticated, anon;
   grant all on all tables in schema public to authenticated, anon;
+  -- المنحة الشاملة فوق بتلغي الـ revoke اللي في 0007 و 0008، فبنرجّعهم
+  -- عشان بيئة الاختبار تطابق Supabase الحقيقية
+  revoke all on fund_balances from anon;
+  revoke execute on all functions in schema public from public, anon;
+  grant execute on function needs_setup() to anon;
   grant all on all sequences in schema public to authenticated, anon;
   grant all on auth._uid to authenticated, anon;`)
 
@@ -31,6 +36,10 @@ const q = async (s) => (await db.query(s)).rows
 const one = async (s) => (await q(s))[0]
 /** قراءة بصلاحية المالك (خارج RLS) لما نحتاج id عشان الخطوة اللي بعدها */
 const rootOne = async (sql) => { await db.exec('reset role'); return (await q(sql))[0] }
+/** الرفض الصريح أو صفر صفوف، الاتنين معناهم "مش شايف حاجة" */
+const deniedOrEmpty = async (t) => {
+  try { return (await one(`select count(*)::int n from ${t}`)).n === 0 } catch { return true }
+}
 const allow = async (m, sql) => { try { await db.exec(sql); ok(true, m) } catch (e) { ok(false, `${m} — ${e.message}`) } }
 /**
  * الكتابة الممنوعة بـ RLS بترجع "نجاح" بصفر صفوف، مش استثناء.
@@ -112,16 +121,16 @@ ok((await one(`select count(*)::int n from donations`)).n === 1, 'the auditor se
 
 console.log('\n— أرصدة الصناديق')
 await as(4)
-ok((await one(`select count(*)::int n from fund_balances`)).n === 0,
+ok(await deniedOrEmpty('fund_balances'),
   'a researcher cannot read fund balances')
 await as(5)
-ok((await one(`select count(*)::int n from fund_balances`)).n === 0,
+ok(await deniedOrEmpty('fund_balances'),
   'a distributor cannot read fund balances')
 await db.exec(`reset role; set role anon`)
-ok((await one(`select count(*)::int n from fund_balances`)).n === 0,
+ok(await deniedOrEmpty('fund_balances'),
   'an anonymous visitor cannot read fund balances')
 await as(7)
-ok((await one(`select count(*)::int n from fund_balances`)).n === 0,
+ok(await deniedOrEmpty('fund_balances'),
   'the committee sees no balance rather than a misleading half-balance')
 await as(6)
 ok((await one(`select count(*)::int n from fund_balances`)).n > 0, 'the auditor reads balances')
