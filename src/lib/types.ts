@@ -43,6 +43,8 @@ export interface Family {
   has_provider: boolean
   need_score: number
   status: FamilyStatus
+  /** سبب آخر تغيير لحالة الملف */
+  status_note: string | null
   next_review_at: string | null
   notes: string | null
   category_ids: string[]
@@ -166,7 +168,7 @@ export interface FamilyFilter {
   pageSize?: number
 }
 
-export type FamilyInput = Omit<Family, 'id' | 'code' | 'need_score' | 'status' | 'created_at' | 'created_by' | 'next_review_at'> & {
+export type FamilyInput = Omit<Family, 'id' | 'code' | 'need_score' | 'status' | 'status_note' | 'created_at' | 'created_by' | 'next_review_at'> & {
   id?: string
   members: Omit<FamilyMember, 'id' | 'family_id'>[]
 }
@@ -188,6 +190,8 @@ export interface ImportRow {
 export interface ImportResult {
   batch: ImportBatch
   duplicates: { row: number; name: string; existing: string }[]
+  /** صفوف القاعدة رفضتها — بتتعرض للمستخدم بسببها */
+  failed: { row: number; name: string; reason: string }[]
 }
 
 export interface DashboardStats {

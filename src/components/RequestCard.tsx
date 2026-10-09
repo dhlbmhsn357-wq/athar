@@ -3,11 +3,11 @@ import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { repo } from '../lib/db'
 import { dateTime, VOTE_LABEL } from '../lib/labels'
-import { can } from '../lib/permissions'
+import { can, hasRole } from '../lib/permissions'
 import { useApp, userName } from '../lib/store'
 import type { ApprovalRequest, VoteChoice } from '../lib/types'
 import { useAction } from '../lib/useAsync'
-import { Button, Chip } from './ui'
+import { Button, Chip, Field, Modal } from './ui'
 
 /** طلب معروض على اللجنة: عداد الأصوات + التصويت */
 export default function RequestCard({ req, onChange, showLink = true }: { req: ApprovalRequest; onChange: () => void; showLink?: boolean }) {
@@ -16,6 +16,9 @@ export default function RequestCard({ req, onChange, showLink = true }: { req: A
   const mine = req.votes.find((v) => v.member_id === user.id)
   const [note, setNote] = useState(mine?.note ?? '')
   const [choosing, setChoosing] = useState(false)
+  const [withdrawing, setWithdrawing] = useState(false)
+  const [reason, setReason] = useState('')
+  const canWithdraw = req.status === 'open' && (hasRole(user, 'admin') || req.opened_by === user.id)
   const yes = req.votes.filter((v) => v.vote === 'approve').length
   const no = req.votes.filter((v) => v.vote === 'reject').length
   const open = req.status === 'open'
@@ -40,6 +43,7 @@ export default function RequestCard({ req, onChange, showLink = true }: { req: A
             </div>
             <div className="mt-0.5 text-xs text-ink-faint">رفعه {userName(req.opened_by)} · {dateTime(req.created_at)}</div>
           </div>
+          {canWithdraw && <Button kind="ghost" size="sm" onClick={() => setWithdrawing(true)}>سحب الطلب</Button>}
           {!open && <Chip tone={req.status === 'approved' ? 'ok' : 'bad'}>{req.status === 'approved' ? 'اتعتمد' : req.status === 'rejected' ? 'اترفض' : 'اتسحب'}</Chip>}
         </div>
 
@@ -90,6 +94,19 @@ export default function RequestCard({ req, onChange, showLink = true }: { req: A
           )}
         </div>
       )}
+      <Modal open={withdrawing} onClose={() => setWithdrawing(false)} title="سحب الطلب من اللجنة"
+        sub={req.title}
+        footer={<>
+          <Button kind="danger" busy={busy} onClick={() => act(async () => {
+            await repo.withdrawRequest(req.id, reason.trim()); setWithdrawing(false); onChange()
+          }, 'اتسحب الطلب')}>سحب الطلب</Button>
+          <Button kind="ghost" onClick={() => setWithdrawing(false)}>رجوع</Button>
+        </>}>
+        <div className="space-y-3 text-sm">
+          <p>الحالة هترجع «قيد البحث» والأصوات اللي اتسجلت هتتحفظ في السجل. تقدر ترفعها تاني بعد ما تستكمل الناقص.</p>
+          <Field label="سبب السحب"><input className="field" autoFocus value={reason} onChange={(e) => setReason(e.target.value)} /></Field>
+        </div>
+      </Modal>
     </article>
   )
 }

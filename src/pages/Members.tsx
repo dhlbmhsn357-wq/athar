@@ -21,9 +21,21 @@ const ROLE_HINT: Record<Role, string> = {
 }
 const ROLE_ORDER: Role[] = ['committee', 'supervisor', 'researcher', 'distributor', 'donor_officer', 'treasurer', 'auditor', 'admin']
 
+/** [Q4] عشوائية من المتصفح نفسه — Math.random مش آمنة لكلمات السر */
 const genPassword = () => {
   const chars = 'abcdefghjkmnpqrstuvwxyz23456789'
-  return Array.from({ length: 8 }, () => chars[Math.floor(Math.random() * chars.length)]).join('')
+  const bytes = new Uint32Array(10)
+  crypto.getRandomValues(bytes)
+  // رفض القيم اللي بتحصل منها انحيازة modulo
+  const limit = Math.floor(0x100000000 / chars.length) * chars.length
+  let out = ''
+  let i = 0
+  while (out.length < 10) {
+    if (i >= bytes.length) { crypto.getRandomValues(bytes); i = 0 }
+    const v = bytes[i++]
+    if (v < limit) out += chars[v % chars.length]
+  }
+  return out
 }
 const rolesText = (u: AppUser) => u.roles.map((r) => ROLE_LABEL[r.role]).filter((v, i, a) => a.indexOf(v) === i)
 

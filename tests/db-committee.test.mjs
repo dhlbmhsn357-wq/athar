@@ -29,14 +29,27 @@ await run('setup.sql', fs.readFileSync(`${root}/supabase/setup.sql`, 'utf8'))
 const U = (n) => `00000000-0000-0000-0000-00000000000${n}`
 await run('users', `
   insert into auth.users (id, email, raw_user_meta_data) values
-   ('${U(1)}','admin@x','{"full_name":"المدير"}'),
-   ('${U(2)}','c1@x','{"full_name":"عضو ١"}'),
-   ('${U(3)}','c2@x','{"full_name":"عضو ٢"}'),
-   ('${U(4)}','c3@x','{"full_name":"عضو ٣"}'),
-   ('${U(5)}','r@x','{"full_name":"باحث"}');
-  insert into user_roles (user_id, role) values
-   ('${U(2)}','committee'),('${U(3)}','committee'),('${U(4)}','committee'),('${U(5)}','researcher');
+   ('${U(1)}','admin@athar.local','{"full_name":"المدير","username":"admin"}');
 `)
+// بعد ما يبقى فيه مدير، التسجيل بقى بدعوة والأدوار بتتحدد من الدعوة [S4]
+await run('members join by invite', `
+  insert into member_invites (username, full_name, roles) values
+   ('c1','عضو ١','[{"role":"committee"}]'),
+   ('c2','عضو ٢','[{"role":"committee"}]'),
+   ('c3','عضو ٣','[{"role":"committee"}]'),
+   ('r','باحث','[{"role":"researcher"}]');
+  insert into auth.users (id, email, raw_user_meta_data) values
+   ('${U(2)}','c1@athar.local','{"username":"c1"}'),
+   ('${U(3)}','c2@athar.local','{"username":"c2"}'),
+   ('${U(4)}','c3@athar.local','{"username":"c3"}'),
+   ('${U(5)}','r@athar.local','{"username":"r"}');
+`)
+const roles = (await db.query(`select count(*)::int n from user_roles where role='committee'`)).rows[0].n
+console.log(roles === 3 ? 'OK   invite granted the roles automatically' : `FAIL committee roles = ${roles}`)
+try {
+  await db.exec(`insert into auth.users (id, email, raw_user_meta_data) values ('${U(9)}','x@athar.local','{"username":"x"}')`)
+  console.log('FAIL self signup without an invite was allowed')
+} catch { console.log('OK   signup without an invite is refused') }
 const as = (n) => db.exec(`delete from auth._uid; insert into auth._uid values ('${U(n)}');`)
 
 await as(1)

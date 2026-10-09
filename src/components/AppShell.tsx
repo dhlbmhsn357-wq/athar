@@ -25,6 +25,8 @@ const NAV: NavItem[] = [
   { to: '/settings', label: 'الإعدادات', icon: Settings, show: (u) => can.settings(u) },
 ]
 
+let lastBadges = 0
+
 const rolesText = (u: AppUser) => u.roles.map((r) => ROLE_LABEL[r.role]).filter((v, i, a) => a.indexOf(v) === i).join('، ') || 'من غير دور'
 
 export default function AppShell({ children }: { children: ReactNode }) {
@@ -34,10 +36,13 @@ export default function AppShell({ children }: { children: ReactNode }) {
   const [badges, setBadges] = useState({ votes: 0, tasks: 0 })
   const [more, setMore] = useState(false)
 
+  // [Q6] dashboard_stats استعلام تقيل — كان بيتنادى مع كل تنقل. نصف دقيقة كفاية للبادج.
   useEffect(() => {
+    if (Date.now() - lastBadges < 30_000) return
+    lastBadges = Date.now()
     repo.dashboard().then((d) => setBadges({ votes: d.my_pending_votes, tasks: d.my_open_tasks })).catch(() => {})
   }, [loc.pathname])
-  useEffect(() => { window.scrollTo(0, 0); setMore(false) }, [loc.pathname])
+  useEffect(() => { window.scrollTo(0, 0) }, [loc.pathname])
 
   if (!user) return null
   const items = NAV.filter((n) => n.show(user))
@@ -133,7 +138,7 @@ export default function AppShell({ children }: { children: ReactNode }) {
       <Modal open={more} onClose={() => setMore(false)} title={user.full_name} sub={rolesText(user)}>
         <div className="grid grid-cols-2 gap-2">
           {extraItems.map((n) => (
-            <NavLink key={n.to} to={n.to} className="flex flex-col items-start gap-3 rounded-lg border border-line p-4 hover:bg-mist">
+            <NavLink key={n.to} to={n.to} onClick={() => setMore(false)} className="flex flex-col items-start gap-3 rounded-lg border border-line p-4 hover:bg-mist">
               <span className="flex h-9 w-9 items-center justify-center rounded-full bg-brand-tint text-brand"><n.icon className="h-[18px] w-[18px]" /></span>
               <span className="text-sm font-medium">{n.label}</span>
             </NavLink>

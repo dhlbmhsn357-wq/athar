@@ -1,5 +1,6 @@
 import clsx from 'clsx'
 import { CalendarClock, ChevronLeft, ClipboardCheck, FileSearch, Gavel, Send, Sparkles, type LucideIcon } from 'lucide-react'
+import { useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { Button, ErrorBox, Loading, Panel } from '../components/ui'
 import { repo } from '../lib/db'
@@ -17,11 +18,12 @@ const STATUS_COLOR: Record<FamilyStatus, string> = {
 export default function Dashboard() {
   const user = useApp((s) => s.user)!
   const { data: d, error, reload } = useAsync(() => repo.dashboard(), [])
+  const [today] = useState(() => new Date())
+  const hour = today.getHours()
 
   if (error) return <ErrorBox text={error} retry={reload} />
   if (!d) return <Loading />
 
-  const hour = new Date().getHours()
   const greet = hour < 12 ? 'صباح الخير' : 'مساء الخير'
   const first = user.full_name.replace(/^(أ\.|د\.|م\.)\s*/, '').split(' ')[0]
 
@@ -39,7 +41,7 @@ export default function Dashboard() {
   return (
     <div>
       <div className="mb-8">
-        <p className="text-sm text-ink-soft">{date(new Date().toISOString())}</p>
+        <p className="text-sm text-ink-soft">{date(today.toISOString())}</p>
         <h1 className="h-page mt-1">{greet}، {first}</h1>
       </div>
 

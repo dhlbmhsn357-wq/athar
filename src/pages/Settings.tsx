@@ -1,8 +1,9 @@
 import { Plus } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { Button, Field, Modal, PageHeader, Panel } from '../components/ui'
 import { repo } from '../lib/db'
 import { useApp } from '../lib/store'
+import { areaSubtree } from '../lib/permissions'
 import type { Area, Settings } from '../lib/types'
 import { useAction, useAsync } from '../lib/useAsync'
 
@@ -20,9 +21,11 @@ export default function SettingsPage() {
 function QuorumPanel() {
   const { settings, refreshRefs } = useApp()
   const size = useAsync(() => repo.committeeSize(), [])
-  const [s, setS] = useState<Settings | null>(settings)
+  // المسودة بتتولد وقت التعديل بس، فمفيش effect بيزامن حالتين
+  const [draft, setDraft] = useState<Settings | null>(null)
   const { busy, act } = useAction()
-  useEffect(() => setS(settings), [settings])
+  const s = draft ?? settings
+  const setS = setDraft
   if (!s) return null
   const n = size.data ?? 0
   const need = (v: number) => (s.quorum.mode === 'count' ? Math.max(1, v) : Math.max(1, Math.ceil((n * v) / 100)))
@@ -30,7 +33,7 @@ function QuorumPanel() {
   const setQ = (p: Partial<Settings['quorum']>) => setS({ ...s, quorum: { ...q, ...p } })
   const save = () => act(async () => {
     if (q.mode === 'count' && (q.normal > n || q.urgent > n)) throw new Error(`عدد الأصوات أكبر من أعضاء اللجنة (${n})`)
-    await repo.saveSettings(s); await refreshRefs()
+    await repo.saveSettings(s); await refreshRefs(); setDraft(null)
   }, 'اتحفظ النصاب')
 
   return (
@@ -103,7 +106,9 @@ function AreasPanel() {
             <Field label="تابعة لـ">
               <select className="field" value={edit.parent_id ?? ''} onChange={(e) => setEdit({ ...edit, parent_id: e.target.value || null })}>
                 <option value="">— مستوى أول —</option>
-                {areas.filter((a) => a.id !== edit.id).map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+                {/* [S3] فروع المنطقة نفسها ممنوعة: حلقة في الشجرة كانت بتعلّق المنصة كلها */}
+                {areas.filter((a) => !edit.id || !areaSubtree(areas, edit.id).has(a.id))
+                  .map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
               </select>
             </Field>
           </div>

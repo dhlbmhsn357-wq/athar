@@ -1,0 +1,26 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: lint
+        run: npm run lint
+      - name: types + build
+        run: npm run build
+      - name: database tests (RLS, accounts, committee)
+        run: npm run test:db
+      - name: setup.sql is in sync with migrations
+        run: git diff --exit-code -- supabase/setup.sql
+      - name: no vulnerable runtime dependency
+        run: npm audit --omit=dev --audit-level=moderate

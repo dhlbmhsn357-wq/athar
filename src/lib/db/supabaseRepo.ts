@@ -1,5 +1,5 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js'
-import { needScore } from '../needScore'
+import { STATUS_LABEL } from '../labels'
 import { areaSubtree } from '../permissions'
 import type {
   AppUser, ApprovalRequest, Area, Category, DashboardStats, DocumentRec, Duplicate, Family, FamilyFilter,
@@ -9,11 +9,20 @@ import type {
 import { normalizeUsername, passwordError, usernameError, usernameToEmail } from '../accounts'
 import type { Repo } from './repo'
 
-const FAMILY_COLS = 'id,code,head_name,national_id,phones,address,landmark,area_id,members_count,monthly_income,income_source,housing,rent,has_provider,need_score,status,next_review_at,notes,created_at,created_by,family_categories(category_id)'
+const FAMILY_COLS = 'id,code,head_name,national_id,phones,address,landmark,area_id,members_count,monthly_income,income_source,housing,rent,has_provider,need_score,status,status_note,next_review_at,notes,created_at,created_by,family_categories(category_id)'
 
 type FamilyRow = Omit<Family, 'category_ids'> & { family_categories: { category_id: string }[] }
 const toFamily = ({ family_categories, ...f }: FamilyRow): Family =>
   ({ ...f, monthly_income: Number(f.monthly_income), rent: Number(f.rent), category_ids: family_categories.map((c) => c.category_id) })
+
+/** ترجمة أخطاء Postgres لصفوف الاستيراد */
+function importError(msg: string): string {
+  if (/duplicate key.*national_id/i.test(msg)) return 'الرقم القومي متسجّل بالفعل'
+  if (/violates row-level security/i.test(msg)) return 'مش من صلاحيتك تسجّل في المنطقة دي'
+  if (/invalid input syntax/i.test(msg)) return 'في عمود قيمته مش مفهومة'
+  if (/value too long/i.test(msg)) return 'في قيمة أطول من المسموح'
+  return msg
+}
 
 function check<T>(r: { data: T; error: { message: string } | null }): NonNullable<T> {
   if (r.error) throw new Error(r.error.message)
@@ -106,20 +115,36 @@ export class SupabaseRepo implements Repo {
     const e = usernameError(m.username) ?? passwordError(m.password)
     if (e) throw new Error(e)
     if (!m.full_name.trim()) throw new Error('اكتب اسم العضو')
+    const username = normalizeUsername(m.username)
+    // الدعوة الأول: من غيرها القاعدة بترفض أي تسجيل (التسجيل الذاتي مقفول)،
+    // والأدوار بتتعلّق على الدعوة فالعضو بيخرج بأدواره من أول لحظة.
+    const inv = await this.sb.from('member_invites').insert({
+      username, full_name: m.full_name.trim(), phone: m.phone, roles: m.roles, created_by: await this.uid(),
+    }).select('username').single()
+    if (inv.error) {
+      throw new Error(/duplicate key/i.test(inv.error.message)
+        ? 'اسم المستخدم ده متحجوز أو مدعو بالفعل — اختار اسم تاني'
+        : inv.error.message)
+    }
     const temp = createClient(this.url, this.key, {
       auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false, storageKey: 'athar-member-create' },
     })
-    const { data, error } = await temp.auth.signUp({
-      email: usernameToEmail(m.username), password: m.password,
-      options: { data: { full_name: m.full_name.trim(), username: normalizeUsername(m.username), phone: m.phone } },
-    })
-    if (error) throw this.authError(error.message)
-    const id = data.user?.id
-    // Supabase بيرجّع user من غير identities لو الإيميل متسجّل قبل كده
-    if (!id || data.user?.identities?.length === 0) throw new Error('اسم المستخدم ده محجوز — اختار اسم تاني')
-    await temp.auth.signOut().catch(() => {})
-    if (m.roles.length) check(await this.sb.from('user_roles').insert(m.roles.map((r) => ({ ...r, user_id: id }))))
-    return id
+    try {
+      const { data, error } = await temp.auth.signUp({
+        email: usernameToEmail(username), password: m.password,
+        options: { data: { full_name: m.full_name.trim(), username, phone: m.phone } },
+      })
+      if (error) throw this.authError(error.message)
+      const id = data.user?.id
+      // Supabase بيرجّع user من غير identities لو الإيميل متسجّل قبل كده
+      if (!id || data.user?.identities?.length === 0) throw new Error('اسم المستخدم ده محجوز — اختار اسم تاني')
+      await temp.auth.signOut().catch(() => {})
+      return id
+    } catch (e) {
+      // التسجيل فشل؟ نشيل الدعوة عشان الاسم ما يفضلش محجوز
+      await this.sb.from('member_invites').delete().eq('username', username).is('used_at', null)
+      throw e
+    }
   }
 
   async updateMember(id: string, m: MemberUpdate) {
@@ -181,7 +206,8 @@ export class SupabaseRepo implements Repo {
     const cols = f.category_id ? FAMILY_COLS.replace('family_categories(', 'family_categories!inner(') : FAMILY_COLS
     let q = this.sb.from('families').select(cols, { count: 'exact' }).is('deleted_at', null)
     if (f.q) {
-      const s = f.q.trim().replace(/[%,()]/g, '')
+      // PostgREST بيفسّر الرموز دي جوه or(...) — بنشيلها عشان البحث ما يكسرش
+      const s = f.q.trim().replace(/[%,()*{}\\"'.]/g, ' ').trim()
       q = q.or(`head_name.ilike.%${s}%,code.ilike.%${s}%,national_id.ilike.%${s}%,phones.cs.{${s}}`)
     }
     if (f.area_id) q = q.in('area_id', [...areaSubtree(await this.listAreas(), f.area_id)])
@@ -205,11 +231,17 @@ export class SupabaseRepo implements Repo {
       this.sb.from('audit_log').select('at,user_id,action,old,new').eq('table_name', 'families').eq('row_id', id).order('at', { ascending: false }).limit(50),
       this.sb.from('approval_requests').select('*, approvals(member_id,vote,note,voted_at)').eq('entity_id', id).eq('status', 'open').maybeSingle(),
     ])
-    const history = (audit.data ?? []).map((h) => ({
-      at: h.at, user_id: h.user_id, action: h.action,
-      detail: h.action === 'insert' ? 'تسجيل الحالة'
-        : h.old?.status !== h.new?.status ? `تغيير الحالة: ${h.old?.status} ← ${h.new?.status}` : 'تعديل بيانات الحالة',
-    }))
+    const label = (v: unknown) => STATUS_LABEL[v as FamilyStatus] ?? String(v ?? '—')
+    const history = (audit.data ?? []).map((h) => {
+      const changed = h.old?.status !== h.new?.status
+      const note = changed ? h.new?.status_note : null
+      return {
+        at: h.at, user_id: h.user_id, action: h.action,
+        detail: h.action === 'insert' ? 'تسجيل الحالة'
+          : changed ? `تغيير الحالة: ${label(h.old?.status)} ← ${label(h.new?.status)}${note ? ` — ${note}` : ''}`
+            : 'تعديل بيانات الحالة',
+      }
+    })
     return {
       ...toFamily(fr.data as unknown as FamilyRow),
       members: members.data ?? [], assessments: assessments.data ?? [],
@@ -219,18 +251,16 @@ export class SupabaseRepo implements Repo {
     }
   }
 
+  /** درجة الاحتياج بتتحسب في القاعدة (trigger families_score) — مش بنبعتها من المتصفح */
   async saveFamily(input: FamilyInput) {
     const { members, category_ids, id, ...data } = input
-    const cats = await this.listCategories()
-    const orphans = members.filter((m) => m.is_orphan).length
-    const score = needScore({ ...data, category_ids, orphans }, cats).total
     let familyId = id
     if (familyId) {
-      check(await this.sb.from('families').update({ ...data, need_score: score }).eq('id', familyId))
+      check(await this.sb.from('families').update(data).eq('id', familyId))
       check(await this.sb.from('family_categories').delete().eq('family_id', familyId))
     } else {
       const row = check(await this.sb.from('families')
-        .insert({ ...data, members_count: Math.max(1, members.length), need_score: score, created_by: await this.uid() })
+        .insert({ ...data, members_count: Math.max(1, members.length), created_by: await this.uid() })
         .select('id').single())
       familyId = row.id as string
       if (members.length) check(await this.sb.from('family_members').insert(members.map((m) => ({ ...m, family_id: familyId }))))
@@ -239,8 +269,9 @@ export class SupabaseRepo implements Repo {
     return familyId!
   }
 
-  async setFamilyStatus(id: string, status: FamilyStatus) {
-    check(await this.sb.from('families').update({ status }).eq('id', id))
+  /** [C1] السبب بيتكتب في سجل التدقيق جوه الدالة، فمش بيضيع */
+  async setFamilyStatus(id: string, status: FamilyStatus, note: string) {
+    check(await this.sb.rpc('set_family_status', { p_family: id, p_status: status, p_note: note }))
   }
 
   async findDuplicates(nationalId: string | null, phones: string[], excludeId?: string) {
@@ -248,14 +279,11 @@ export class SupabaseRepo implements Repo {
     return check(r) as Duplicate[]
   }
 
+  /** عدد الأفراد بس — الدرجة بتتحسب في القاعدة لوحدها */
   private async refreshFamily(familyId: string) {
-    const fam = await this.getFamily(familyId)
-    if (!fam) return
-    const cats = await this.listCategories()
-    const orphans = fam.members.filter((m) => m.is_orphan).length
-    const members_count = Math.max(1, fam.members.length)
-    const need_score = needScore({ ...fam, members_count, orphans }, cats).total
-    await this.sb.from('families').update({ members_count, need_score }).eq('id', familyId)
+    const { count } = await this.sb.from('family_members')
+      .select('id', { count: 'exact', head: true }).eq('family_id', familyId).is('deleted_at', null)
+    await this.sb.from('families').update({ members_count: Math.max(1, count ?? 1) }).eq('id', familyId)
   }
   async saveMember(m: Parameters<Repo['saveMember']>[0]) {
     const { id, ...data } = m
@@ -302,6 +330,9 @@ export class SupabaseRepo implements Repo {
   async castVote(requestId: string, vote: VoteChoice, note: string) {
     const member_id = await this.uid()
     check(await this.sb.from('approvals').upsert({ request_id: requestId, member_id, vote, note: note || null, voted_at: new Date().toISOString() }, { onConflict: 'request_id,member_id' }))
+  }
+  async withdrawRequest(requestId: string, note: string) {
+    check(await this.sb.rpc('withdraw_request', { p_request: requestId, p_note: note }))
   }
   async committeeSize() { return check(await this.sb.rpc('committee_size')) as number }
 
@@ -354,36 +385,62 @@ export class SupabaseRepo implements Repo {
     const batch = check(await this.sb.from('import_batches').insert({ file_name: fileName, uploaded_by: me, rows_total: rows.length })
       .select('*').single()) as ImportBatch
     const duplicates: ImportResult['duplicates'] = []
-    const toInsert: { row: ImportRow; cats: string[] }[] = []
+    const failed: ImportResult['failed'] = []
+    const toInsert: { row: ImportRow; cats: string[]; n: number }[] = []
     let invalid = 0
     const seenNid = new Set<string>()
     rows.forEach((row, i) => {
+      const n = i + 2
       if (!row.head_name) { invalid++; return }
-      const ex = (row.national_id && (existing.get(row.national_id) ?? (seenNid.has(row.national_id) ? 'مكرر داخل نفس الملف' : undefined)))
-        || row.phones.map((p) => existingPhones.get(p)).find(Boolean)
-      if (ex) { duplicates.push({ row: i + 2, name: row.head_name, existing: ex }); if (skipDuplicates || ex === 'مكرر داخل نفس الملف') return }
+      const nidDup = row.national_id
+        ? existing.get(row.national_id) ?? (seenNid.has(row.national_id) ? 'مكرر داخل نفس الملف' : undefined)
+        : undefined
+      const ex = nidDup ?? row.phones.map((p) => existingPhones.get(p)).find(Boolean)
+      if (ex) {
+        duplicates.push({ row: n, name: row.head_name, existing: ex })
+        // تكرار الرقم القومي ممنوع في القاعدة نفسها، فبيتخطّى دايمًا مهما كان الاختيار
+        if (skipDuplicates || nidDup) return
+      }
       if (row.national_id) seenNid.add(row.national_id)
-      const catIds = row.category_names.map((n) => cats.find((c) => c.name === n.trim() || c.code === n.trim())?.id).filter((x): x is string => !!x)
-      toInsert.push({ row, cats: catIds })
+      const catIds = row.category_names.map((c) => cats.find((x) => x.name === c.trim() || x.code === c.trim())?.id).filter((x): x is string => !!x)
+      toInsert.push({ row, cats: catIds, n })
     })
+
+    const payload = (row: ImportRow) => ({
+      head_name: row.head_name, national_id: row.national_id, phones: row.phones, address: row.address,
+      area_id: areas.find((a) => a.name === row.area_name?.trim())?.id ?? null,
+      members_count: Math.max(1, row.members_count), monthly_income: row.monthly_income, notes: row.notes,
+      import_batch_id: batch.id, created_by: me,
+    })
+    const linkCats = async (familyId: string, ids: string[]) => {
+      if (ids.length) await this.sb.from('family_categories').insert(ids.map((c) => ({ family_id: familyId, category_id: c })))
+    }
 
     let imported = 0
     for (let i = 0; i < toInsert.length; i += 200) {
       const chunk = toInsert.slice(i, i + 200)
-      const inserted = check(await this.sb.from('families').insert(chunk.map(({ row, cats: ids }) => ({
-        head_name: row.head_name, national_id: row.national_id, phones: row.phones, address: row.address,
-        area_id: areas.find((a) => a.name === row.area_name?.trim())?.id ?? null,
-        members_count: Math.max(1, row.members_count), monthly_income: row.monthly_income, notes: row.notes,
-        need_score: needScore({ monthly_income: row.monthly_income, members_count: row.members_count, housing: null, rent: 0, has_provider: false, category_ids: ids, orphans: 0 }, cats).total,
-        import_batch_id: batch.id, created_by: me,
-      }))).select('id'))
-      const links = inserted.flatMap((f, k) => chunk[k].cats.map((c) => ({ family_id: f.id, category_id: c })))
-      if (links.length) check(await this.sb.from('family_categories').insert(links))
-      imported += inserted.length
+      const res = await this.sb.from('families').insert(chunk.map((x) => payload(x.row))).select('id')
+      if (!res.error) {
+        const links = res.data.flatMap((f, k) => chunk[k].cats.map((c) => ({ family_id: f.id, category_id: c })))
+        if (links.length) check(await this.sb.from('family_categories').insert(links))
+        imported += res.data.length
+        continue
+      }
+      // صف واحد وحش كان بيوقّع الدفعة كلها (٢٠٠ صف) — بنعيد المحاولة صف صف
+      for (const item of chunk) {
+        const one = await this.sb.from('families').insert(payload(item.row)).select('id').single()
+        if (one.error) {
+          failed.push({ row: item.n, name: item.row.head_name, reason: importError(one.error.message) })
+          continue
+        }
+        await linkCats(one.data.id as string, item.cats)
+        imported++
+      }
     }
-    const done = check(await this.sb.from('import_batches').update({ rows_imported: imported, rows_duplicate: duplicates.length, rows_invalid: invalid })
-      .eq('id', batch.id).select('*').single()) as ImportBatch
-    return { batch: done, duplicates }
+    const done = check(await this.sb.from('import_batches').update({
+      rows_imported: imported, rows_duplicate: duplicates.length, rows_invalid: invalid + failed.length,
+    }).eq('id', batch.id).select('*').single()) as ImportBatch
+    return { batch: done, duplicates, failed }
   }
   async listImportBatches() {
     return check(await this.sb.from('import_batches').select('*').order('created_at', { ascending: false }).limit(50)) as ImportBatch[]

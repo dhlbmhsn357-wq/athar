@@ -130,10 +130,20 @@ export default function ImportPage() {
             <div className="flex-1">
               <h2 className="text-lg font-semibold">اتضاف {result.batch.rows_imported.toLocaleString('ar-EG')} حالة من {result.batch.rows_total.toLocaleString('ar-EG')}</h2>
               <p className="mt-1 text-sm text-ink-soft">
-                {result.batch.rows_duplicate > 0 && <>{result.batch.rows_duplicate.toLocaleString('ar-EG')} مكررة{skip ? ' ومش اتضافت' : ' (اتضافت برضه)'}. </>}
-                {result.batch.rows_invalid > 0 && <>{result.batch.rows_invalid.toLocaleString('ar-EG')} من غير اسم. </>}
+                {result.batch.rows_duplicate > 0 && <>{result.batch.rows_duplicate.toLocaleString('ar-EG')} مكررة{skip ? ' ومش اتضافت' : ' — اللي بنفس الرقم القومي ما اتضافتش، واللي بنفس التليفون بس اتضافت'}. </>}
+                {result.failed.length > 0 && <>{result.failed.length.toLocaleString('ar-EG')} صف القاعدة رفضته. </>}
                 كل الحالات المستوردة حالتها "جديدة" ومحتاجة بحث ميداني.
               </p>
+              {result.failed.length > 0 && (
+                <details className="mt-3 text-sm" open>
+                  <summary className="cursor-pointer font-medium text-bad">صفوف ما اتضافتش</summary>
+                  <ul className="mt-2 max-h-64 space-y-1 overflow-y-auto">
+                    {result.failed.map((x) => (
+                      <li key={x.row}><span className="num">صف {x.row.toLocaleString('ar-EG')}</span>: {x.name} — {x.reason}</li>
+                    ))}
+                  </ul>
+                </details>
+              )}
               {result.duplicates.length > 0 && (
                 <details className="mt-3 text-sm">
                   <summary className="cursor-pointer font-medium">الصفوف المكررة</summary>
@@ -213,6 +223,7 @@ export default function ImportPage() {
 
           <div className="flex flex-wrap items-center justify-between gap-3 card px-4 py-3">
             <Check checked={skip} onChange={setSkip}>تخطّى الحالات المتسجلة قبل كده (بالرقم القومي أو التليفون)</Check>
+            {!skip && <p className="w-full text-xs text-gold-ink">تكرار الرقم القومي ممنوع في قاعدة البيانات، فالصفوف دي هتتخطّى برضه.</p>}
             <Button kind="primary" busy={busy} disabled={!map.head_name} onClick={run}>استيراد {rows.filter((r) => r.head_name).length.toLocaleString('ar-EG')} حالة</Button>
           </div>
         </div>

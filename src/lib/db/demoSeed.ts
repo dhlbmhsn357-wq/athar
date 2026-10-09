@@ -160,7 +160,7 @@ export function buildDemoState(): DemoState {
     const area = leafAreas[i % leafAreas.length]
     const createdDays = Math.floor(r() * 400) + 5
     const f: Family = {
-      id, code: `F-${String(seq).padStart(5, '0')}`, head_name: headName,
+      id, code: `F-${String(seq).padStart(5, '0')}`, head_name: headName, status_note: null,
       national_id: r() < 0.92 ? `2${String(Math.floor(r() * 1e13)).padStart(13, '0')}` : null,
       phones: [`01${pick(['0', '1', '2', '5'])}${String(Math.floor(r() * 1e8)).padStart(8, '0')}`],
       address: `${pick(STREETS)}، ${area.name}`, landmark: r() < 0.4 ? 'بجوار البقال' : null,

@@ -30,8 +30,22 @@ ok((await one(`select role from user_roles where user_id='${U(1)}'`))?.role === 
 ok((await one(`select username from profiles where id='${U(1)}'`)).username === 'mahmoud', 'username saved on profile')
 ok((await one(`select needs_setup() v`)).v === false, 'needs_setup = false after the first admin')
 
-await db.exec(`insert into auth.users (id, email, raw_user_meta_data) values ('${U(2)}','yousef@athar.local','{"full_name":"يوسف","username":"yousef"}')`)
-ok((await one(`select count(*)::int n from user_roles where user_id='${U(2)}'`)).n === 0, 'second user gets no role automatically')
+// التسجيل الذاتي مقفول بعد أول مدير — الدخول بدعوة من المدير بس [S4]
+let openSignup = true
+try { await db.exec(`insert into auth.users (id, email, raw_user_meta_data) values ('${U(8)}','stranger@athar.local','{"username":"stranger"}')`) }
+catch { openSignup = false }
+ok(!openSignup, 'a stranger cannot sign up once an admin exists')
+
+await db.exec(`insert into member_invites (username, full_name, phone, roles)
+  values ('yousef','يوسف','01000000000','[{"role":"researcher"}]')`)
+await db.exec(`insert into auth.users (id, email, raw_user_meta_data) values ('${U(2)}','yousef@athar.local','{"username":"yousef"}')`)
+ok((await one(`select role from user_roles where user_id='${U(2)}'`))?.role === 'researcher', 'invite grants exactly the invited role')
+ok((await one(`select full_name, phone from profiles where id='${U(2)}'`)).phone === '01000000000', 'invite fills the profile')
+ok((await one(`select used_at is not null v from member_invites where username='yousef'`)).v, 'invite is marked used')
+let reuse = true
+try { await db.exec(`insert into auth.users (id, email, raw_user_meta_data) values ('${U(7)}','yousef2@athar.local','{"username":"yousef"}')`) }
+catch { reuse = false }
+ok(!reuse, 'a used invite cannot be reused')
 
 const as = (n) => db.exec(`delete from auth._uid; insert into auth._uid values ('${U(n)}');`)
 await as(2)
@@ -45,4 +59,18 @@ try { await db.query(`select admin_set_password('${U(2)}', '123')`); ok(false, '
 ok((await one(`select has_role('admin') v`)).v === true, 'active admin has role')
 await db.exec(`update profiles set is_active = false where id='${U(1)}'`)
 ok((await one(`select has_role('admin') v`)).v === false, 'deactivated account loses its roles')
+
+// [S1] الحساب الموقوف كان بيقدر يرجّع نفسه نشط بتعديل سطره
+await as(1)
+let selfReactivated = true
+try { await db.exec(`update profiles set is_active = true where id='${U(1)}'`) }
+catch { selfReactivated = false }
+ok(!selfReactivated, 'a suspended account cannot re-activate itself')
+await as(2)
+let roleGrab = true
+try { await db.exec(`update profiles set username = 'admin2', is_active = true where id='${U(2)}'`) }
+catch { roleGrab = false }
+ok(!roleGrab, 'a member cannot change their own username or account state')
+await db.exec(`update profiles set full_name = 'يوسف محمد', phone = '01000000001' where id='${U(2)}'`)
+ok((await one(`select full_name from profiles where id='${U(2)}'`)).full_name === 'يوسف محمد', 'a member can still fix their own name and phone')
 console.log(fails ? `${fails} FAILED` : 'ALL PASSED')

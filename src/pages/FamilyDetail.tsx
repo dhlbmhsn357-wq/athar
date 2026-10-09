@@ -100,8 +100,8 @@ export default function FamilyDetail() {
 function InfoTab({ f }: { f: FamilyFull }) {
   const categories = useApp((s) => s.categories)
   const rows: [string, React.ReactNode][] = [
-    ['الرقم القومي', f.national_id ? <span className="num" dir="ltr">{f.national_id}</span> : '—'],
-    ['التليفون', f.phones.length ? <span className="flex flex-wrap gap-3">{f.phones.map((p) => <a key={p} href={`tel:${p}`} className="num inline-flex items-center gap-1 text-brand" dir="ltr"><Phone className="h-3.5 w-3.5" />{p}</a>)}</span> : '—'],
+    ['الرقم القومي', f.national_id ? <span key="nid" className="num" dir="ltr">{f.national_id}</span> : '—'],
+    ['التليفون', f.phones.length ? <span key="phones" className="flex flex-wrap gap-3">{f.phones.map((p) => <a key={p} href={`tel:${p}`} className="num inline-flex items-center gap-1 text-brand" dir="ltr"><Phone className="h-3.5 w-3.5" />{p}</a>)}</span> : '—'],
     ['العنوان', f.address || '—'],
     ['علامة مميزة', f.landmark || '—'],
     ['الدخل الشهري', `${money(f.monthly_income)}${f.income_source ? ` — ${f.income_source}` : ''}`],
@@ -109,6 +109,7 @@ function InfoTab({ f }: { f: FamilyFull }) {
     ['السكن', f.housing ? `${HOUSING_LABEL[f.housing]}${f.housing === 'rented' ? ` — ${money(f.rent)} شهريًا` : ''}` : '—'],
     ['عائل قادر على العمل', f.has_provider ? 'يوجد' : 'لا يوجد'],
     ['إعادة التقييم', f.next_review_at ? date(f.next_review_at) : '—'],
+    ...(f.status_note ? [['سبب آخر تغيير', f.status_note] as [string, React.ReactNode]] : []),
   ]
   return (
     <div className="grid gap-5 lg:grid-cols-3">
@@ -138,7 +139,8 @@ function MembersTab({ f, canEdit, reload }: { f: FamilyFull; canEdit: boolean; r
   const [edit, setEdit] = useState<Partial<FamilyMember> | null>(null)
   const { busy, act } = useAction()
   const sensitive = can.seeSensitive(useApp.getState().user)
-  const age = (d: string | null) => (d ? Math.floor((Date.now() - new Date(d).getTime()) / 3.15576e10) : null)
+  const [now] = useState(() => Date.now())
+  const age = (d: string | null) => (d ? Math.floor((now - new Date(d).getTime()) / 3.15576e10) : null)
 
   const save = () => act(async () => {
     if (!edit?.name?.trim()) throw new Error('اكتب الاسم')

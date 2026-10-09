@@ -42,7 +42,8 @@ export interface Repo {
   listFamilies(f: FamilyFilter): Promise<{ rows: Family[]; total: number }>
   getFamily(id: string): Promise<FamilyFull | null>
   saveFamily(input: FamilyInput): Promise<string>
-  setFamilyStatus(id: string, status: Family['status'], note?: string): Promise<void>
+  /** السبب إلزامي — بيتكتب في سجل التدقيق */
+  setFamilyStatus(id: string, status: Family['status'], note: string): Promise<void>
   findDuplicates(nationalId: string | null, phones: string[], excludeId?: string): Promise<Duplicate[]>
   saveMember(m: Omit<FamilyMember, 'id'> & { id?: string }): Promise<void>
   removeMember(id: string): Promise<void>
@@ -54,6 +55,7 @@ export interface Repo {
   submitForApproval(familyId: string, summary: string, urgent: boolean): Promise<void>
   listRequests(status: 'open' | 'closed'): Promise<ApprovalRequest[]>
   castVote(requestId: string, vote: VoteChoice, note: string): Promise<void>
+  withdrawRequest(requestId: string, note: string): Promise<void>
   committeeSize(): Promise<number>
 
   // المتطوعين والمهام

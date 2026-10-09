@@ -50,13 +50,15 @@ export default function FamilyForm() {
 
   // كشف التكرار وأنت بتكتب
   const nid = f.national_id?.trim() || null
-  const phones = f.phones.map((p) => p.trim()).filter((p) => p.length >= 10)
+  const phones = f.phones.map((p) => p.trim()).filter(Boolean)
+  const badPhone = phones.find((p) => p.replace(/\D/g, '').length < 9)
+  const searchable = phones.filter((p) => p.length >= 10)
   useEffect(() => {
-    if (!nid && !phones.length) { setDups([]); return }
-    const t = setTimeout(() => repo.findDuplicates(nid, phones, id).then(setDups).catch(() => {}), 400)
+    if (!nid && !searchable.length) { setDups([]); return }
+    const t = setTimeout(() => repo.findDuplicates(nid, searchable, id).then(setDups).catch(() => {}), 400)
     return () => clearTimeout(t)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [nid, phones.join(','), id])
+  }, [nid, searchable.join(','), id])
 
   const orphans = f.members.filter((m) => m.is_orphan).length
   const score = useMemo(() => needScore({
@@ -70,10 +72,12 @@ export default function FamilyForm() {
   const stepKey = editing ? (['basic', 'money'] as const)[step] : (['basic', 'members', 'money'] as const)[step]
   const nidDup = dups.find((d) => d.match === 'national_id')
   const nidBad = !!nid && !/^\d{14}$/.test(nid)
-  const canNext = stepKey === 'basic' ? f.head_name.trim().length > 2 && !nidDup : true
+  const canNext = stepKey === 'basic' ? f.head_name.trim().length > 2 && !nidDup && !nidBad && !badPhone : true
   const last = step === steps.length - 1
 
   const submit = () => act(async () => {
+    if (nidBad) throw new Error('الرقم القومي لازم يكون ١٤ رقم — صلّحه أو سيبه فاضي')
+    if (badPhone) throw new Error(`الرقم "${badPhone}" ناقص — اكتبه كامل أو امسحه`)
     const clean: FamilyInput = {
       ...f,
       head_name: f.head_name.trim(),
@@ -135,6 +139,7 @@ export default function FamilyForm() {
             </Field>
             <div className="md:col-span-2">
               <span className="label">أرقام التليفون</span>
+              {badPhone && <p className="mb-1 text-xs text-bad">الرقم «{badPhone}» ناقص — اكتبه كامل أو امسحه، عشان ما يضيعش.</p>}
               <div className="space-y-2">
                 {f.phones.map((p, i) => (
                   <div key={i} className="flex gap-2">
@@ -244,7 +249,7 @@ export default function FamilyForm() {
       <div className="mt-5 flex justify-between gap-2">
         <Button kind="ghost" onClick={() => (step === 0 ? nav(-1) : setStep(step - 1))}>{step === 0 ? 'إلغاء' : 'رجوع'}</Button>
         {last
-          ? <Button kind="primary" busy={busy} disabled={!canNext || !!nidDup || f.head_name.trim().length < 3} onClick={submit}>{editing ? 'حفظ التعديلات' : 'تسجيل الحالة'}</Button>
+          ? <Button kind="primary" busy={busy} disabled={!canNext || !!nidDup || nidBad || !!badPhone || f.head_name.trim().length < 3} onClick={submit}>{editing ? 'حفظ التعديلات' : 'تسجيل الحالة'}</Button>
           : <Button kind="primary" disabled={!canNext} onClick={() => setStep(step + 1)}>التالي</Button>}
       </div>
     </div>

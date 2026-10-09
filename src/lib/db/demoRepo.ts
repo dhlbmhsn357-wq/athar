@@ -1,5 +1,5 @@
 import { needScore } from '../needScore'
-import { canEditFamily, canSeeFamily, hasRole, type FamilyAccess } from '../permissions'
+import { canEditFamily, canSeeFamily, hasRole, supervisedAreas, type FamilyAccess } from '../permissions'
 import type {
   AppUser, ApprovalRequest, Area, DashboardStats, DocumentRec, Duplicate, Family, FamilyFilter, FamilyFull,
   FamilyInput, FamilyStatus, ImportResult, ImportRow, Settings, Task, VoteChoice,
@@ -235,7 +235,7 @@ export class DemoRepo implements Repo {
     const id = `f-${uid()}`
     const f: Family = {
       ...data, id, code: `F-${String(this.s.seq).padStart(5, '0')}`, need_score: 0, status: 'new',
-      next_review_at: null, created_at: nowISO(), created_by: u.id,
+      status_note: null, next_review_at: null, created_at: nowISO(), created_by: u.id,
     }
     this.s.families.push(f)
     members.forEach((m) => this.s.members.push({ ...m, id: `m-${uid()}`, family_id: id }))
@@ -245,11 +245,20 @@ export class DemoRepo implements Repo {
     return id
   }
 
-  async setFamilyStatus(id: string, status: FamilyStatus, note?: string) {
+  async setFamilyStatus(id: string, status: FamilyStatus, note: string) {
     const u = this.me()
     const f = this.s.families.find((x) => x.id === id)!
     if (!canEditFamily(u, f, this.s.areas, this.access(u))) throw new Error('ليس لديك صلاحية')
+    if (!note.trim()) throw new Error('لازم تكتب سبب تغيير حالة الملف')
+    if (['approved', 'rejected', 'pending_approval'].includes(status) && !hasRole(u, 'admin')) {
+      throw new Error('الاعتماد والرفض من خلال اللجنة بس')
+    }
+    if (this.s.requests.some((r) => r.entity_id === id && r.status === 'open')) {
+      throw new Error('الحالة مرفوعة للجنة — اسحب الطلب الأول')
+    }
     f.status = status
+    f.status_note = note.trim()
+    if (status !== 'approved') f.next_review_at = null
     this.log(id, 'status', `تغيير الحالة إلى: ${statusText(status)}${note ? ` — ${note}` : ''}`)
     this.save()
   }
@@ -314,16 +323,22 @@ export class DemoRepo implements Repo {
   private async required(urgent: boolean) {
     const q = this.s.settings.quorum
     const v = urgent ? q.urgent : q.normal
-    if (q.mode === 'percent') return Math.max(1, Math.ceil((await this.committeeSize()) * v / 100))
-    return Math.max(1, v)
+    const size = await this.committeeSize()
+    if (q.mode === 'percent') return Math.max(1, Math.ceil(size * v / 100))
+    // مينفعش نطلب أصوات أكتر من الأعضاء اللي يقدروا يصوّتوا
+    return Math.max(1, Math.min(v, Math.max(1, size)))
   }
-  async committeeSize() { return this.s.users.filter((u) => hasRole(u, 'committee')).length }
+  async committeeSize() { return this.s.users.filter((u) => u.is_active && hasRole(u, 'committee')).length }
 
   async submitForApproval(familyId: string, summary: string, urgent: boolean) {
     const u = this.me()
     const f = this.s.families.find((x) => x.id === familyId)!
-    if (!canEditFamily(u, f, this.s.areas, this.access(u))) throw new Error('ليس لديك صلاحية')
-    if (this.s.requests.some((r) => r.entity_id === familyId && r.status === 'open')) throw new Error('الحالة معروضة على اللجنة بالفعل')
+    const sup = supervisedAreas(u, this.s.areas)
+    if (!hasRole(u, 'admin') && !(sup === 'all' || (f.area_id && sup.has(f.area_id)))) {
+      throw new Error('رفع الحالة للجنة من صلاحية مشرف المنطقة أو المدير')
+    }
+    if (f.status === 'approved') throw new Error('الحالة معتمدة بالفعل')
+    if (this.s.requests.some((r) => r.entity_id === familyId && r.status === 'open')) throw new Error('الحالة دي مرفوعة للجنة بالفعل ومستنية التصويت')
     f.status = 'pending_approval'
     this.s.requests.push({
       id: `rq-${uid()}`, entity_type: 'family', entity_id: familyId, title: `اعتماد حالة: ${f.head_name}`,
@@ -354,6 +369,23 @@ export class DemoRepo implements Repo {
     this.save()
   }
 
+  async withdrawRequest(requestId: string, note: string) {
+    const u = this.me()
+    const r = this.s.requests.find((x) => x.id === requestId)
+    if (!r) throw new Error('الطلب مش موجود')
+    if (r.status !== 'open') throw new Error('الطلب اتقرر خلاص')
+    if (!hasRole(u, 'admin') && r.opened_by !== u.id) throw new Error('سحب الطلب للمدير أو اللي رفعه')
+    if (!note.trim()) throw new Error('اكتب سبب السحب')
+    r.status = 'withdrawn'; r.decided_at = nowISO()
+    const f = this.s.families.find((x) => x.id === r.entity_id)
+    if (f) {
+      f.status = 'researching'
+      f.status_note = `سحب الطلب من اللجنة: ${note.trim()}`
+      this.log(f.id, 'withdrawn', f.status_note)
+    }
+    this.save()
+  }
+
   private resolve(r: ApprovalRequest) {
     const yes = r.votes.filter((v) => v.vote === 'approve').length
     const no = r.votes.filter((v) => v.vote === 'reject').length
@@ -362,13 +394,14 @@ export class DemoRepo implements Repo {
       r.status = 'approved'; r.decided_at = nowISO()
       if (f) {
         f.status = 'approved'
+        f.status_note = 'اعتمدتها اللجنة'
         const d = new Date(); d.setMonth(d.getMonth() + this.s.settings.review_months)
         f.next_review_at = d.toISOString().slice(0, 10)
         this.log(f.id, 'approved', `اعتمدتها اللجنة (${yes} أصوات)`)
       }
     } else if (no >= r.required_votes) {
       r.status = 'rejected'; r.decided_at = nowISO()
-      if (f) { f.status = 'rejected'; this.log(f.id, 'rejected', `رفضتها اللجنة (${no} أصوات)`) }
+      if (f) { f.status = 'rejected'; f.status_note = 'رفضتها اللجنة'; this.log(f.id, 'rejected', `رفضتها اللجنة (${no} أصوات)`) }
     }
   }
 
@@ -428,10 +461,12 @@ export class DemoRepo implements Repo {
     let imported = 0, invalid = 0
     rows.forEach((row, i) => {
       if (!row.head_name) { invalid++; return }
-      const ex = (row.national_id && nids.get(row.national_id)) || row.phones.map((p) => phones.get(p)).find(Boolean)
+      const nidDup = row.national_id ? nids.get(row.national_id) : undefined
+      const ex = nidDup ?? row.phones.map((p) => phones.get(p)).find(Boolean)
       if (ex) {
         duplicates.push({ row: i + 2, name: row.head_name, existing: `${ex.code} — ${ex.head_name}` })
-        if (skipDuplicates) return
+        // تكرار الرقم القومي ممنوع في القاعدة نفسها، فبيتخطّى دايمًا
+        if (skipDuplicates || nidDup) return
       }
       const area = row.area_name ? this.s.areas.find((a) => a.name === row.area_name!.trim()) : undefined
       const catIds = row.category_names
@@ -443,7 +478,7 @@ export class DemoRepo implements Repo {
         national_id: row.national_id, phones: row.phones, address: row.address, landmark: null,
         area_id: area?.id ?? null, members_count: Math.max(1, row.members_count), monthly_income: row.monthly_income,
         income_source: null, housing: null, rent: 0, has_provider: false, need_score: 0, status: 'new',
-        next_review_at: null, notes: row.notes, category_ids: catIds, created_at: nowISO(), created_by: u.id,
+        status_note: null, next_review_at: null, notes: row.notes, category_ids: catIds, created_at: nowISO(), created_by: u.id,
       }
       f.need_score = needScore({ ...f, orphans: 0 }, this.s.categories).total
       this.s.families.push(f)
@@ -458,7 +493,7 @@ export class DemoRepo implements Repo {
     }
     this.s.batches.unshift(batch)
     this.save()
-    return { batch, duplicates }
+    return { batch, duplicates, failed: [] }
   }
   async listImportBatches() { return this.s.batches }
 

@@ -16,7 +16,9 @@ export default function Tasks() {
   const [status, setStatus] = useState<TaskStatus | 'open' | ''>('open')
   const [open, setOpen] = useState(false)
   const { data, loading, error, reload } = useAsync(() => repo.listTasks({ assignee_id: assignee || undefined, status }), [assignee, status])
-  const all = useAsync(() => repo.listTasks({ status: 'open' }), [data])
+  // [Q6] كان بيعيد جلب كل المهام مع كل تغيير فلتر — بقى مرة واحدة ومع كل تحديث فعلي
+  const all = useAsync(() => repo.listTasks({ status: 'open' }), [])
+  const refresh = () => { reload(); all.reload() }
 
   const team = users.filter((u) => hasRole(u, 'researcher', 'distributor', 'supervisor', 'donor_officer'))
   const load = useMemo(() => {
@@ -46,7 +48,7 @@ export default function Tasks() {
           {error && <ErrorBox text={error} retry={reload} />}
           {loading && !data && <Loading />}
           {data && data.length === 0 && <div className="card"><Empty title="مفيش مهام هنا" /></div>}
-          <ul className="space-y-3">{data?.map((t) => <TaskItem key={t.id} t={t} onChange={reload} showAssignee />)}</ul>
+          <ul className="space-y-3">{data?.map((t) => <TaskItem key={t.id} t={t} onChange={refresh} showAssignee />)}</ul>
         </div>
 
         <Panel title="الحِمل على الفريق" pad={false} className="h-fit">
@@ -62,7 +64,7 @@ export default function Tasks() {
           </ul>
         </Panel>
       </div>
-      {open && <TaskModal open onClose={() => setOpen(false)} onSaved={reload} />}
+      {open && <TaskModal open onClose={() => setOpen(false)} onSaved={refresh} />}
     </div>
   )
 }
