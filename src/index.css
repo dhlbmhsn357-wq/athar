@@ -61,10 +61,48 @@
 /* ============================================================
    الطباعة — التقارير والإيصالات بتتطبع من المتصفح
    ============================================================ */
+/*
+ * الطباعة: المتصفح بيطبع الورقة اللي عليها .print-area بس — الإيصال أو
+ * التقرير — مش الشاشة كلها. القاعدة بتخفي أي عنصر مش الورقة ولا جوّاها
+ * ولا جدّ ليها، فالقايمة الجانبية والمودال بيختفوا والورقة تاخد الصفحة.
+ */
 @media print {
   @page { margin: 14mm; }
-  body { background: #fff; font-size: 12px; }
+  html, body { background: #fff; font-size: 12px; }
   .no-print { display: none !important; }
   .card { box-shadow: none; border-color: #CBD6E8; break-inside: avoid; }
   a[href]::after { content: none !important; }
+
+  body:has(.print-area) :not(:has(.print-area)):not(.print-area):not(.print-area *) {
+    display: none !important;
+  }
+
+  /* الأجداد: نفك الارتفاع المحدود والتمرير عشان الورقة تكمّل على أكتر من صفحة */
+  :has(.print-area) {
+    max-height: none !important;
+    overflow: visible !important;
+    animation: none !important;
+  }
+
+  /* المودال نفسه <dialog> — بيرجع عنصر عادي في مسار الصفحة */
+  dialog:has(.print-area) {
+    position: static !important;
+    display: block !important;
+    width: auto !important;
+    max-width: none !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    border: 0 !important;
+    box-shadow: none !important;
+  }
+  dialog::backdrop { display: none !important; }
+
+  .print-area {
+    width: 100% !important;
+    max-width: none !important;
+    margin: 0 !important;
+    border: 0 !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+  }
 }

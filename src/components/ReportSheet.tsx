@@ -9,7 +9,7 @@ export function Sheet({ org, title, subtitle, children }:
   { org: string; title: string; subtitle: string; children: ReactNode }) {
   const [issued] = useState(() => new Date().toLocaleDateString('ar-EG', { day: 'numeric', month: 'long', year: 'numeric' }))
   return (
-    <div id="report-sheet" className="mx-auto max-w-3xl rounded-xl border border-line bg-white print:max-w-none print:rounded-none print:border-0">
+    <div id="report-sheet" className="print-area mx-auto max-w-3xl rounded-xl border border-line bg-white print:max-w-none print:rounded-none print:border-0">
       <header className="flex items-start justify-between gap-4 rounded-t-xl bg-brand-deep px-7 py-5 text-white print:rounded-none">
         <div className="flex items-center gap-3">
           <Mark size={38} light />

@@ -48,7 +48,7 @@ export default function ReceiptModal({ donationId, onClose }: { donationId: stri
       </>}>
       {loading && !r && <Loading rows={3} />}
       {r && (
-        <div id="receipt" className="rounded-lg border border-line bg-white">
+        <div id="receipt" className="print-area rounded-lg border border-line bg-white">
           {/* الترويسة */}
           <div className="flex items-start justify-between gap-4 rounded-t-lg bg-brand-deep px-6 py-5 text-white">
             <div className="flex items-center gap-3">
