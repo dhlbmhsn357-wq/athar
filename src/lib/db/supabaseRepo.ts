@@ -6,6 +6,7 @@ import type {
   AppUser, ApprovalRequest, Area, Category, DashboardStats, DocumentRec, Duplicate, Family, FamilyFilter,
   FamilyFull, FamilyInput, FamilyStatus, ImportBatch, ImportResult, ImportRow, MemberUpdate, NewMember, Settings, Task,
   Volunteer, VoteChoice,
+  Donation, Donor, DonorInput, DonorRow, MonthSummary, Pledge, PledgeDue, Receipt,
 } from '../types'
 import { normalizeUsername, passwordError, usernameError, usernameToEmail } from '../accounts'
 import type { Repo } from './repo'
@@ -184,11 +185,13 @@ export class SupabaseRepo implements Repo {
     return {
       quorum: (get('quorum') as Settings['quorum']) ?? { mode: 'count', normal: 3, urgent: 2 },
       review_months: Number(get('review_months') ?? 6),
+      org_name: String(get('org_name') ?? 'الجمعية الخيرية'),
     }
   }
   async saveSettings(s: Settings) {
     check(await this.sb.from('settings').upsert([
       { key: 'quorum', value: s.quorum }, { key: 'review_months', value: s.review_months },
+      { key: 'org_name', value: s.org_name },
     ]))
   }
   async listUsers() {
@@ -466,4 +469,113 @@ export class SupabaseRepo implements Repo {
     const empty = { new: 0, researching: 0, pending_approval: 0, approved: 0, suspended: 0, closed: 0, rejected: 0 }
     return { ...d, by_status: { ...empty, ...d.by_status } }
   }
+
+  // ---------- المتبرعين والتحصيل ----------
+  /** المتبرع + تعهده + استحقاق الشهر المختار، في استعلامين */
+  async listDonors(period: string, q?: string): Promise<DonorRow[]> {
+    let dq = this.sb.from('donors').select('id,name,phone,is_anonymous,created_at').is('deleted_at', null)
+    if (q?.trim()) {
+      const s = q.trim().replace(/[%,()*{}\\"'.]/g, ' ').trim()
+      const digits = s.replace(/\D/g, '')
+      const or: string[] = [`name.ilike.%${s}%`]
+      if (digits.length >= 3) or.push(`phone.ilike.%${digits}%`)
+      dq = dq.or(or.join(','))
+    }
+    const donors = check(await dq.order('name').limit(500)) as (Donor & { is_anonymous: boolean })[]
+    if (!donors.length) return []
+
+    const pledges = check(await this.sb.from('pledges')
+      .select('id,donor_id,amount,due_day,money_type,start_date,status, pledge_dues(id,pledge_id,period,due_date,expected_amount,paid_amount,status)')
+      .is('deleted_at', null).eq('status', 'active')
+      .in('donor_id', donors.map((d) => d.id))) as (Pledge & { pledge_dues: PledgeDue[] })[]
+
+    return donors.map((donor) => {
+      const p = pledges.find((x) => x.donor_id === donor.id)
+      const { pledge_dues, ...pledge } = p ?? ({} as (typeof pledges)[number])
+      return {
+        donor: { ...donor, notes: null },
+        pledge: p ? { ...pledge, amount: Number(pledge.amount) } : null,
+        due: pledge_dues?.find((d) => d.period === period)
+          ? { ...pledge_dues.find((d) => d.period === period)!,
+              expected_amount: Number(pledge_dues.find((d) => d.period === period)!.expected_amount),
+              paid_amount: Number(pledge_dues.find((d) => d.period === period)!.paid_amount) }
+          : null,
+      }
+    })
+  }
+
+  async saveDonor(d: DonorInput) {
+    const row = { name: d.name.trim(), phone: d.phone, is_anonymous: false }
+    let id = d.id
+    if (id) check(await this.sb.from('donors').update(row).eq('id', id))
+    else id = (check(await this.sb.from('donors').insert({ ...row, created_by: await this.uid() }).select('id').single()) as { id: string }).id
+
+    // التعهد الشهري: واحد نشط لكل متبرع
+    const existing = check(await this.sb.from('pledges').select('id').eq('donor_id', id).eq('status', 'active').is('deleted_at', null)) as { id: string }[]
+    if (d.monthly > 0) {
+      const funds = check(await this.sb.from('funds').select('id,kind').is('deleted_at', null)) as { id: string; kind: string }[]
+      const fund_id = funds.find((f) => f.kind === d.money_type)?.id ?? funds[0]?.id ?? null
+      const p = { amount: d.monthly, frequency: 'monthly', due_day: d.due_day, money_type: d.money_type, fund_id }
+      if (existing.length) check(await this.sb.from('pledges').update(p).eq('id', existing[0].id))
+      else check(await this.sb.from('pledges').insert({ ...p, donor_id: id, created_by: await this.uid() }))
+    } else if (existing.length) {
+      check(await this.sb.from('pledges').update({ status: 'stopped' }).eq('id', existing[0].id))
+    }
+    return id!
+  }
+
+  async generateMonthDues(period: string) {
+    return check(await this.sb.rpc('generate_month_dues', { p_period: period })) as number
+  }
+  async monthSummary(period: string) {
+    const r = check(await this.sb.rpc('month_summary', { p_period: period })) as MonthSummary
+    return { ...r, expected: Number(r.expected), collected: Number(r.collected), one_off: Number(r.one_off) }
+  }
+  async recordDonation(d: Parameters<Repo['recordDonation']>[0]) {
+    return check(await this.sb.rpc('record_donation', {
+      p_donor: d.donor_id, p_amount: d.amount, p_method: d.method,
+      p_due: d.due_id ?? null, p_received_at: d.received_at ?? new Date().toISOString(),
+    })) as string
+  }
+  async cancelDonation(id: string, reason: string) {
+    check(await this.sb.rpc('cancel_donation', { p_donation: id, p_reason: reason }))
+  }
+  async waiveDue(dueId: string, note: string) {
+    check(await this.sb.rpc('waive_due', { p_due: dueId, p_note: note }))
+  }
+
+  async listDonations(period: string) {
+    const rows = check(await this.sb.from('donations')
+      .select('id,donor_id,amount,method,received_at,receipt_no,cancelled_reason, donors(name)')
+      .gte('received_at', `${period}-01T00:00:00`)
+      .lt('received_at', nextMonthISO(period))
+      .order('received_at', { ascending: false })) as unknown as (Donation & { donors: { name: string } | null })[]
+    return rows.map(({ donors, ...d }) => ({ ...d, amount: Number(d.amount), donor_name: donors?.name ?? '—' }))
+  }
+
+  async getReceipt(donationId: string): Promise<Receipt | null> {
+    const r = await this.sb.from('donations')
+      .select('id,donor_id,amount,method,received_at,receipt_no,cancelled_reason,received_by, donors(name), donation_allocations(pledge_dues(period))')
+      .eq('id', donationId).maybeSingle()
+    if (!r.data) return null
+    const row = r.data as unknown as Donation & {
+      received_by: string | null
+      donors: { name: string } | null
+      donation_allocations: { pledge_dues: { period: string } | null }[]
+    }
+    const { donors, donation_allocations, received_by, ...donation } = row
+    return {
+      donation: { ...donation, amount: Number(donation.amount) },
+      donor_name: donors?.name ?? '—',
+      org_name: (await this.getSettings()).org_name,
+      received_by,
+      period: donation_allocations?.[0]?.pledge_dues?.period ?? null,
+    }
+  }
+}
+
+/** أول يوم في الشهر اللي بعده — لحصر استعلام الشهر */
+function nextMonthISO(period: string) {
+  const [y, m] = period.split('-').map(Number)
+  return m === 12 ? `${y + 1}-01-01T00:00:00` : `${y}-${String(m + 1).padStart(2, '0')}-01T00:00:00`
 }

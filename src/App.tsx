@@ -7,6 +7,7 @@ import { useApp } from './lib/store'
 import type { AppUser } from './lib/types'
 import Committee from './pages/Committee'
 import Dashboard from './pages/Dashboard'
+import Donors from './pages/Donors'
 import FamilyDetail from './pages/FamilyDetail'
 import FamilyForm from './pages/FamilyForm'
 import Families from './pages/Families'
@@ -46,6 +47,7 @@ export default function App() {
           <Route path="/families/new" element={<Only when={can.createFamily}><FamilyForm /></Only>} />
           <Route path="/families/:id" element={<FamilyDetail />} />
           <Route path="/families/:id/edit" element={<Only when={can.createFamily}><FamilyForm /></Only>} />
+          <Route path="/donors" element={<Only when={can.donors}><Donors /></Only>} />
           <Route path="/committee" element={<Only when={can.seeCommittee}><Committee /></Only>} />
           <Route path="/my-tasks" element={<MyTasks />} />
           <Route path="/tasks" element={<Only when={can.manageTasks}><Tasks /></Only>} />

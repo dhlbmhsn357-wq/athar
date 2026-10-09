@@ -1,6 +1,6 @@
 import clsx from 'clsx'
 import {
-  CheckCircle2, ClipboardCheck, FileSpreadsheet, Gavel, Home, LayoutGrid, ListTodo, LogOut, Settings, UserCog, Users,
+  CheckCircle2, ClipboardCheck, FileSpreadsheet, Gavel, HandCoins, Home, LayoutGrid, ListTodo, LogOut, Settings, UserCog, Users,
   XCircle, type LucideIcon,
 } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
@@ -18,6 +18,7 @@ const NAV: NavItem[] = [
   { to: '/', label: 'الرئيسية', icon: Home, show: () => true, mobile: true },
   { to: '/families', label: 'الحالات', icon: Users, show: (u) => can.seeAllFamilies(u), mobile: true },
   { to: '/committee', label: 'اللجنة', icon: Gavel, show: (u) => can.seeCommittee(u), mobile: true, badge: 'votes' },
+  { to: '/donors', label: 'المتبرعين', icon: HandCoins, show: (u) => can.donors(u) },
   { to: '/my-tasks', label: 'مهامي', icon: ClipboardCheck, show: () => true, mobile: true, badge: 'tasks' },
   { to: '/tasks', label: 'مهام الفريق', icon: ListTodo, show: (u) => can.manageTasks(u) },
   { to: '/members', label: 'الأعضاء', icon: UserCog, show: (u) => hasRole(u, 'admin') },

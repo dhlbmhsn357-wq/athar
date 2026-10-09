@@ -4,6 +4,7 @@ import { canEditFamily, canSeeFamily, hasRole, supervisedAreas, type FamilyAcces
 import type {
   AppUser, ApprovalRequest, Area, DashboardStats, DocumentRec, Duplicate, Family, FamilyFilter, FamilyFull,
   FamilyInput, FamilyStatus, ImportResult, ImportRow, Settings, Task, VoteChoice,
+  DonorInput, DonorRow, MonthSummary, Receipt,
 } from '../types'
 import { normalizeUsername, passwordError, usernameError } from '../accounts'
 import type { MemberUpdate, NewMember } from '../types'
@@ -13,6 +14,7 @@ import type { Repo } from './repo'
 const KEY = 'athar-demo-v2'
 const uid = () => Math.random().toString(36).slice(2, 10)
 const nowISO = () => new Date().toISOString()
+const todayISO = () => nowISO().slice(0, 10)
 const delay = () => new Promise((r) => setTimeout(r, 60))
 
 function load(): DemoState {
@@ -20,10 +22,28 @@ function load(): DemoState {
     const raw = localStorage.getItem(KEY)
     if (raw) {
       const s = JSON.parse(raw) as DemoState
-      if (s.version === 2) return s
+      if (s.version === 2 || s.version === 3) return migrate(s)
     }
   } catch { /* storage unavailable: fall back to fresh state */ }
   return buildEmptyState()
+}
+
+/**
+ * ترحيل حالة محفوظة من نسخة أقدم: بنضيف اللي ناقص بس ومابنلمسش
+ * أي بيانات موجودة. (نسخة ٣ ضافت المتبرعين والتحصيل.)
+ */
+function migrate(s: DemoState): DemoState {
+  return {
+    ...s,
+    version: 3,
+    donors: s.donors ?? [],
+    pledges: s.pledges ?? [],
+    dues: s.dues ?? [],
+    donations: s.donations ?? [],
+    allocations: s.allocations ?? [],
+    receiptSeq: s.receiptSeq ?? 0,
+    settings: { ...s.settings, org_name: s.settings?.org_name ?? 'الجمعية الخيرية' },
+  }
 }
 
 export class DemoRepo implements Repo {
@@ -533,6 +553,166 @@ export class DemoRepo implements Repo {
   async listImportBatches() { return this.s.batches }
 
   // ---------- لوحة التحكم ----------
+  // ---------- المتبرعين والتحصيل ----------
+  private canMoney() { return hasRole(this.me(), 'admin', 'treasurer') }
+  private canDonors() { return hasRole(this.me(), 'admin', 'donor_officer') }
+
+  async listDonors(period: string, q?: string): Promise<DonorRow[]> {
+    await delay()
+    if (!hasRole(this.me(), 'admin', 'donor_officer', 'treasurer', 'auditor')) {
+      throw new Error('المتبرعين لمسؤول المتبرعين والخزينة')
+    }
+    const raw = (q ?? '').trim()
+    const name = arNorm(raw)
+    const digits = raw.replace(/\D/g, '')
+    return this.s.donors
+      .filter((d) => !raw
+        || (!!name && arNorm(d.name).includes(name))
+        || (digits.length >= 3 && (d.phone ?? '').includes(digits)))
+      .map((donor) => {
+        const pledge = this.s.pledges.find((p) => p.donor_id === donor.id && p.status === 'active') ?? null
+        const due = pledge ? this.s.dues.find((x) => x.pledge_id === pledge.id && x.period === period) ?? null : null
+        return { donor, pledge, due }
+      })
+      .sort((a, b) => a.donor.name.localeCompare(b.donor.name, 'ar'))
+  }
+
+  async saveDonor(d: DonorInput) {
+    if (!this.canDonors()) throw new Error('إدارة المتبرعين لمسؤول المتبرعين أو المدير')
+    if (!d.name.trim()) throw new Error('اكتب اسم المتبرع')
+    let id = d.id
+    if (id) {
+      const donor = this.s.donors.find((x) => x.id === id)!
+      Object.assign(donor, { name: d.name.trim(), phone: d.phone, notes: d.notes })
+    } else {
+      id = `dn-${uid()}`
+      this.s.donors.push({ id, name: d.name.trim(), phone: d.phone, is_anonymous: false, notes: d.notes, created_at: nowISO() })
+    }
+    const existing = this.s.pledges.find((p) => p.donor_id === id && p.status === 'active')
+    if (d.monthly > 0) {
+      if (existing) Object.assign(existing, { amount: d.monthly, due_day: d.due_day, money_type: d.money_type })
+      else {
+        this.s.pledges.push({
+          id: `pl-${uid()}`, donor_id: id, amount: d.monthly, due_day: d.due_day,
+          money_type: d.money_type, start_date: nowISO().slice(0, 10), status: 'active',
+        })
+      }
+    } else if (existing) existing.status = 'stopped'
+    this.save()
+    return id
+  }
+
+  async generateMonthDues(period: string) {
+    if (!hasRole(this.me(), 'admin', 'donor_officer', 'treasurer')) {
+      throw new Error('توليد الاستحقاقات لمسؤول المتبرعين أو الخزينة')
+    }
+    let n = 0
+    for (const p of this.s.pledges.filter((x) => x.status === 'active')) {
+      if (this.s.dues.some((d) => d.pledge_id === p.id && d.period === period)) continue
+      this.s.dues.push({
+        id: `du-${uid()}`, pledge_id: p.id, period,
+        due_date: `${period}-${String(Math.min(p.due_day || 1, 28)).padStart(2, '0')}`,
+        expected_amount: p.amount, paid_amount: 0, status: 'pending',
+      })
+      n++
+    }
+    this.save()
+    return n
+  }
+
+  async monthSummary(period: string): Promise<MonthSummary> {
+    const dues = this.s.dues.filter((d) => d.period === period)
+    const today = todayISO()
+    const oneOff = this.s.donations.filter((d) => !d.cancelled_reason && d.received_at.slice(0, 7) === period
+      && !this.s.allocations.some((a) => a.donation_id === d.id))
+    return {
+      period,
+      expected: dues.filter((d) => d.status !== 'waived').reduce((a, d) => a + d.expected_amount, 0),
+      collected: dues.reduce((a, d) => a + d.paid_amount, 0),
+      one_off: oneOff.reduce((a, d) => a + d.amount, 0),
+      donors_total: this.s.donors.length,
+      dues_total: dues.length,
+      dues_paid: dues.filter((d) => d.status === 'paid').length,
+      dues_partial: dues.filter((d) => d.status === 'partial').length,
+      dues_pending: dues.filter((d) => d.status === 'pending').length,
+      dues_waived: dues.filter((d) => d.status === 'waived').length,
+      late: dues.filter((d) => (d.status === 'pending' || d.status === 'partial') && d.due_date < today).length,
+    }
+  }
+
+  async recordDonation(input: Parameters<Repo['recordDonation']>[0]) {
+    if (!this.canMoney()) throw new Error('تسجيل التحصيل لأمين الصندوق أو المدير')
+    if (!(input.amount > 0)) throw new Error('المبلغ لازم يكون أكبر من صفر')
+    const due = input.due_id ? this.s.dues.find((d) => d.id === input.due_id) : undefined
+    if (input.due_id && !due) throw new Error('الاستحقاق مش موجود')
+    if (due?.status === 'paid') throw new Error('الاستحقاق ده متحصّل بالكامل')
+    const id = `do-${uid()}`
+    this.s.receiptSeq++
+    this.s.donations.push({
+      id, donor_id: input.donor_id, amount: input.amount, method: input.method,
+      received_at: input.received_at ?? nowISO(), receipt_no: this.s.receiptSeq, cancelled_reason: null,
+    })
+    if (due) {
+      this.s.allocations.push({ donation_id: id, due_id: due.id, amount: input.amount })
+      due.paid_amount += input.amount
+      due.status = due.paid_amount >= due.expected_amount ? 'paid' : 'partial'
+    }
+    this.save()
+    return id
+  }
+
+  async cancelDonation(id: string, reason: string) {
+    if (!this.canMoney()) throw new Error('إلغاء التحصيل لأمين الصندوق أو المدير')
+    if (!reason.trim()) throw new Error('اكتب سبب الإلغاء')
+    const don = this.s.donations.find((d) => d.id === id)
+    if (!don) throw new Error('التحصيل مش موجود')
+    if (don.cancelled_reason) throw new Error('ملغي بالفعل')
+    don.cancelled_reason = reason.trim()
+    for (const a of this.s.allocations.filter((x) => x.donation_id === id)) {
+      const due = this.s.dues.find((d) => d.id === a.due_id)
+      if (!due) continue
+      due.paid_amount = Math.max(0, due.paid_amount - a.amount)
+      due.status = due.paid_amount <= 0 ? 'pending' : due.paid_amount >= due.expected_amount ? 'paid' : 'partial'
+    }
+    this.save()
+  }
+
+  async waiveDue(dueId: string, note: string) {
+    if (!hasRole(this.me(), 'admin', 'donor_officer', 'treasurer')) {
+      throw new Error('الإعفاء لمسؤول المتبرعين أو الخزينة')
+    }
+    if (!note.trim()) throw new Error('اكتب سبب الإعفاء')
+    const due = this.s.dues.find((d) => d.id === dueId)
+    if (!due) throw new Error('الاستحقاق مش موجود')
+    if (due.paid_amount > 0) throw new Error('الاستحقاق ده متحصّل منه جزء — الغي التحصيل الأول')
+    due.status = 'waived'
+    this.save()
+  }
+
+  async listDonations(period: string) {
+    if (!hasRole(this.me(), 'admin', 'treasurer', 'donor_officer', 'auditor')) {
+      throw new Error('سجل التحصيل للخزينة')
+    }
+    return this.s.donations
+      .filter((d) => d.received_at.slice(0, 7) === period)
+      .sort((a, b) => b.received_at.localeCompare(a.received_at))
+      .map((d) => ({ ...d, donor_name: this.s.donors.find((x) => x.id === d.donor_id)?.name ?? '—' }))
+  }
+
+  async getReceipt(donationId: string): Promise<Receipt | null> {
+    const donation = this.s.donations.find((d) => d.id === donationId)
+    if (!donation) return null
+    const alloc = this.s.allocations.find((a) => a.donation_id === donationId)
+    return {
+      donation,
+      donor_name: this.s.donors.find((x) => x.id === donation.donor_id)?.name ?? '—',
+      org_name: this.s.settings.org_name,
+      received_by: this.s.session,
+      period: alloc ? this.s.dues.find((d) => d.id === alloc.due_id)?.period ?? null : null,
+    }
+  }
+
+
   async dashboard(): Promise<DashboardStats> {
     await delay()
     const u = this.me()

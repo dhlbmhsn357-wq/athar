@@ -58,6 +58,9 @@ function QuorumPanel() {
             </Field>
           ))}
         </div>
+        <Field label="اسم الجمعية" hint="بيظهر في الإيصالات ورسايل التذكير والتقارير">
+          <input className="field" value={s.org_name} onChange={(e) => setS({ ...s, org_name: e.target.value })} />
+        </Field>
         <Field label="إعادة تقييم الحالة المعتمدة كل" hint="بعدها تظهر في لوحة التحكم إنها محتاجة زيارة متابعة">
           <div className="flex items-center gap-2">
             <input type="number" min={1} max={24} className="field num w-28" value={s.review_months} onChange={(e) => setS({ ...s, review_months: Number(e.target.value) || 6 })} />

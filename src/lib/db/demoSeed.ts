@@ -22,6 +22,13 @@ export interface DemoState {
   volunteers: Volunteer[]
   tasks: Task[]
   batches: import('../types').ImportBatch[]
+  donors: import('../types').Donor[]
+  pledges: import('../types').Pledge[]
+  dues: import('../types').PledgeDue[]
+  donations: import('../types').Donation[]
+  /** ربط التحصيل بالاستحقاق — عشان الإلغاء يرجّع المبلغ صح */
+  allocations: { donation_id: string; due_id: string; amount: number }[]
+  receiptSeq: number
   seq: number
 }
 
@@ -252,12 +259,48 @@ export function buildDemoState(): DemoState {
   addTask({ type: 'purchase', title: 'شراء علاج الضغط والسكر لـ ٤ حالات', assignee_id: DEMO_IDS.r2, due_at: new Date(now + 864e5).toISOString().slice(0, 10) })
   addTask({ type: 'general', title: 'إدخال ملف Excel القديم (الحي الغربي)', assignee_id: 'u-v2', status: 'done', done_note: 'اتدخل ٤٠ حالة', done_at: daysAgo(1) })
 
-  const settings: Settings = { quorum: { mode: 'count', normal: 3, urgent: 2 }, review_months: 6 }
+  // ---------- متبرعين تجريبيين ----------
+  const DONOR_NAMES = [
+    'الحاج سيد عبد الرحمن', 'م. طارق الشناوي', 'د. هالة عبد العزيز', 'أ. كريم فؤاد',
+    'الحاجة زينب مصطفى', 'شركة النيل للمقاولات', 'أ. منى السيد', 'الحاج عبد الله حسن',
+    'د. أحمد الديب', 'أ. سلمى عادل', 'الحاج محمود القاضي', 'فاعل خير',
+  ]
+  const MONTHLY = [100, 150, 200, 250, 300, 500, 500, 750, 1000, 1500, 2000, 0]
+  const nowMonth = new Date().toISOString().slice(0, 7)
+  const donors: import('../types').Donor[] = []
+  const pledges: import('../types').Pledge[] = []
+  const dues: import('../types').PledgeDue[] = []
+  DONOR_NAMES.forEach((name, i) => {
+    const id = `dn-${i + 1}`
+    donors.push({
+      id, name,
+      phone: `01${pick(['0', '1', '2', '5'])}${String(Math.floor(r() * 1e8)).padStart(8, '0')}`,
+      is_anonymous: false, notes: null, created_at: daysAgo(120 - i),
+    })
+    const amount = MONTHLY[i]
+    if (!amount) return
+    const dueDay = [1, 5, 10, 15, 28][i % 5]
+    pledges.push({
+      id: `pl-${i + 1}`, donor_id: id, amount, due_day: dueDay,
+      money_type: i % 3 === 0 ? 'zakat' : 'sadaqa', start_date: daysAgo(200).slice(0, 10), status: 'active',
+    })
+    // استحقاق الشهر الحالي، وبعضهم متحصّل كامل أو جزئي
+    const paid = i % 4 === 0 ? 0 : i % 4 === 1 ? amount : i % 4 === 2 ? Math.round(amount / 2) : amount
+    dues.push({
+      id: `du-${i + 1}`, pledge_id: `pl-${i + 1}`, period: nowMonth,
+      due_date: `${nowMonth}-${String(dueDay).padStart(2, '0')}`,
+      expected_amount: amount, paid_amount: paid,
+      status: paid >= amount ? 'paid' : paid > 0 ? 'partial' : 'pending',
+    })
+  })
+
+  const settings: Settings = { quorum: { mode: 'count', normal: 3, urgent: 2 }, review_months: 6, org_name: 'جمعية البر والتقوى' }
 
   return {
-    version: 2, session: null, passwords: Object.fromEntries(users.map((x) => [x.id, DEMO_PASSWORD])),
+    version: 3, session: null, passwords: Object.fromEntries(users.map((x) => [x.id, DEMO_PASSWORD])),
     areas, categories, users, settings, families, members, assessments,
     documents: [], history, requests, volunteers, tasks, batches: [], seq,
+    donors, pledges, dues, donations: [], allocations: [], receiptSeq: 0,
   }
 }
 
@@ -270,6 +313,7 @@ export function buildEmptyState(): DemoState {
   return {
     ...full, users: [], passwords: {}, families: [], members: [], assessments: [], documents: [],
     history: [], requests: [], volunteers: [], tasks: [], batches: [], seq: 0,
+    donors: [], pledges: [], dues: [], donations: [], allocations: [], receiptSeq: 0,
   }
 }
 
@@ -293,6 +337,9 @@ export function mergeSample(state: DemoState): DemoState {
     requests: [...state.requests, ...sample.requests],
     volunteers: [...state.volunteers, ...sample.volunteers.filter((v) => v.profile_id !== admin.id)],
     tasks: [...state.tasks, ...sample.tasks],
+    donors: [...state.donors, ...sample.donors],
+    pledges: [...state.pledges, ...sample.pledges],
+    dues: [...state.dues, ...sample.dues],
     seq: Math.max(state.seq, sample.seq),
   }
 }

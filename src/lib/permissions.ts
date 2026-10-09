@@ -44,6 +44,7 @@ export const can = {
   seeCommittee: (u: AppUser | null) => hasRole(u, 'admin', 'committee', 'auditor', 'supervisor'),
   manageTasks: (u: AppUser | null) => hasRole(u, 'admin', 'supervisor'),
   manageVolunteers: (u: AppUser | null) => hasRole(u, 'admin', 'supervisor'),
+  donors: (u: AppUser | null) => hasRole(u, 'admin', 'donor_officer', 'treasurer', 'auditor'),
   import: (u: AppUser | null) => hasRole(u, 'admin', 'supervisor'),
   settings: (u: AppUser | null) => hasRole(u, 'admin'),
   seeAllFamilies: (u: AppUser | null) => hasRole(u, 'admin', 'committee', 'auditor', 'supervisor', 'researcher'),

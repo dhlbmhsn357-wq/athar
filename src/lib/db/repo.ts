@@ -2,6 +2,7 @@ import type {
   AppUser, ApprovalRequest, Area, Assessment, Category, DashboardStats, DocumentRec, Duplicate, Family,
   FamilyFilter, FamilyFull, FamilyInput, FamilyMember, ImportBatch, ImportResult, ImportRow, MemberUpdate, NewMember,
   Settings, Task, TaskStatus, Volunteer, VoteChoice,
+  Donation, DonorInput, DonorRow, MonthSummary, PayMethod, Receipt,
 } from '../types'
 
 /**
@@ -71,6 +72,18 @@ export interface Repo {
   // الاستيراد
   importFamilies(fileName: string, rows: ImportRow[], skipDuplicates: boolean): Promise<ImportResult>
   listImportBatches(): Promise<ImportBatch[]>
+
+  // المتبرعين والتحصيل (المرحلة ٢)
+  listDonors(period: string, q?: string): Promise<DonorRow[]>
+  saveDonor(d: DonorInput): Promise<string>
+  /** يولّد استحقاقات الشهر للتعهدات النشطة — تتنادى أكتر من مرة من غير تكرار */
+  generateMonthDues(period: string): Promise<number>
+  monthSummary(period: string): Promise<MonthSummary>
+  recordDonation(d: { donor_id: string; amount: number; method: PayMethod; due_id?: string | null; received_at?: string }): Promise<string>
+  cancelDonation(id: string, reason: string): Promise<void>
+  waiveDue(dueId: string, note: string): Promise<void>
+  listDonations(period: string): Promise<(Donation & { donor_name: string })[]>
+  getReceipt(donationId: string): Promise<Receipt | null>
 
   // لوحة التحكم
   dashboard(): Promise<DashboardStats>

@@ -156,7 +156,7 @@ export interface ImportBatch {
 }
 
 export interface Quorum { mode: 'count' | 'percent'; normal: number; urgent: number }
-export interface Settings { quorum: Quorum; review_months: number }
+export interface Settings { quorum: Quorum; review_months: number; org_name: string }
 
 export interface FamilyFilter {
   q?: string
@@ -219,4 +219,90 @@ export interface MemberUpdate {
   phone: string | null
   is_active: boolean
   roles: UserRole[]
+}
+
+// ---------- المرحلة ٢: المتبرعين والتحصيل ----------
+
+export type MoneyType = 'zakat' | 'sadaqa' | 'orphan' | 'restricted'
+export type PayMethod = 'cash' | 'bank' | 'wallet' | 'instapay'
+export type DueStatus = 'pending' | 'paid' | 'partial' | 'late' | 'waived'
+
+export interface Donor {
+  id: string
+  name: string
+  phone: string | null
+  is_anonymous: boolean
+  notes: string | null
+  created_at: string
+}
+
+export interface Pledge {
+  id: string
+  donor_id: string
+  amount: number
+  due_day: number
+  money_type: MoneyType
+  start_date: string
+  status: string
+}
+
+export interface PledgeDue {
+  id: string
+  pledge_id: string
+  period: string
+  due_date: string
+  expected_amount: number
+  paid_amount: number
+  status: DueStatus
+}
+
+export interface Donation {
+  id: string
+  donor_id: string
+  amount: number
+  method: PayMethod
+  received_at: string
+  receipt_no: number
+  cancelled_reason: string | null
+}
+
+/** صف شاشة المتبرعين: المتبرع + تعهده + استحقاق الشهر المختار */
+export interface DonorRow {
+  donor: Donor
+  pledge: Pledge | null
+  due: PledgeDue | null
+}
+
+export interface MonthSummary {
+  period: string
+  expected: number
+  collected: number
+  one_off: number
+  donors_total: number
+  dues_total: number
+  dues_paid: number
+  dues_partial: number
+  dues_pending: number
+  dues_waived: number
+  late: number
+}
+
+export interface DonorInput {
+  id?: string
+  name: string
+  phone: string | null
+  notes: string | null
+  /** صفر أو فاضي = من غير تعهد شهري */
+  monthly: number
+  due_day: number
+  money_type: MoneyType
+}
+
+/** إيصال جاهز للطباعة */
+export interface Receipt {
+  donation: Donation
+  donor_name: string
+  org_name: string
+  received_by: string | null
+  period: string | null
 }
