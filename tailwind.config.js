@@ -1,28 +1,66 @@
 /** @type {import('tailwindcss').Config} */
-// هوية "أثر": زمردي عميق للهوية، ذهبي للأهم بس، وخلفية محايدة مايلة للأخضر.
+// ============================================================
+// هوية "أثر" — نظام إداري مؤسسي، مش قالب جمعية.
+//
+// كحلي عميق للهوية والقائمة، أزرق ملكي للتفاعل، ذهبي باعتدال شديد
+// للتمييز بس. مفيش أخضر كلون أساسي ولا ثانوي — الأخضر الوحيد الموجود
+// دلالي بحت (نجاح/معتمد) زي ما أي نظام بيانات بيعمل.
+//
+// كل الألوان هنا. أي لون في الكود لازم يجي من التوكنات دي.
+// ============================================================
 export default {
   content: ['./index.html', './src/**/*.{ts,tsx}'],
   theme: {
     extend: {
       colors: {
-        paper: '#F4F6F5',
-        mist: '#F0F5F3',
-        ink: { DEFAULT: '#13221D', soft: '#5B6B65', faint: '#8E9C96' },
-        line: { DEFAULT: '#E3E9E6', strong: '#CFD8D4' },
-        brand: { DEFAULT: '#0E5C4C', dark: '#0A4639', deep: '#082F27', tint: '#E6F1EE' },
-        gold: { DEFAULT: '#B48A3C', tint: '#F6EEDD', ink: '#7A5A1E', soft: '#D9BE86' },
-        ok: { DEFAULT: '#1E7A55', tint: '#E3F2EB' },
-        bad: { DEFAULT: '#B2432E', tint: '#F8E6E2' },
+        // الأسطح
+        paper: '#F7F8FC',   // Soft Ivory — خلفية الصفحات
+        mist: '#EEF2FA',    // تظليل خفيف عند المرور
+
+        // النصوص
+        ink: {
+          DEFAULT: '#14243E', // Deep Navy — العناوين والنص الأساسي
+          soft: '#65748B',    // Slate — النص الثانوي
+          faint: '#95A2B6',   // تلميحات وبيانات مساعدة
+        },
+
+        // الحدود والفواصل
+        line: { DEFAULT: '#E5EAF3', strong: '#CBD6E8' },
+
+        // الهوية والتفاعل
+        brand: {
+          DEFAULT: '#365BCB', // Royal Blue — الأزرار والعناصر التفاعلية
+          dark: '#2A49A8',    // عند المرور والضغط
+          deep: '#14243E',    // Deep Navy — القائمة الجانبية ولوحات الهوية
+          tint: '#E9EEFB',    // خلفية خفيفة للعنصر النشط
+        },
+
+        // الذهبي: لمسات فاخرة بس — مش لون بيانات
+        gold: {
+          DEFAULT: '#C69B58', // Muted Gold
+          tint: '#F9F2E6',
+          ink: '#87642E',     // نص على خلفية ذهبية فاتحة (تباين AA)
+          soft: '#E3C894',    // لمسة على الكحلي الغامق
+        },
+
+        // دلالية
+        ok: { DEFAULT: '#0F7B5F', tint: '#E4F3EE' },
+        bad: { DEFAULT: '#B3382C', tint: '#FBEAE7' },
       },
+
       fontFamily: {
-        sans: ['"Readex Pro"', 'system-ui', 'sans-serif'],
+        sans: ['"IBM Plex Sans Arabic"', 'system-ui', 'sans-serif'],
       },
+
       borderRadius: { sm: '8px', DEFAULT: '12px', md: '14px', lg: '18px', xl: '22px' },
+
+      // ظلال على أساس الكحلي، خفيفة ومش دراماتيكية
       boxShadow: {
-        card: '0 1px 2px rgba(19,34,29,.04), 0 14px 34px -22px rgba(19,34,29,.22)',
-        lift: '0 2px 4px rgba(19,34,29,.05), 0 24px 48px -24px rgba(19,34,29,.32)',
-        btn: 'inset 0 1px 0 rgba(255,255,255,.14), 0 1px 2px rgba(8,47,39,.35)',
+        card: '0 1px 2px rgba(20,36,62,.05), 0 14px 34px -22px rgba(20,36,62,.20)',
+        lift: '0 2px 4px rgba(20,36,62,.06), 0 24px 48px -24px rgba(20,36,62,.30)',
+        btn: 'inset 0 1px 0 rgba(255,255,255,.16), 0 1px 2px rgba(20,36,62,.28)',
       },
+
       keyframes: {
         rise: { from: { opacity: '0', transform: 'translateY(10px) scale(.985)' }, to: { opacity: '1', transform: 'none' } },
         sheet: { from: { transform: 'translateY(100%)' }, to: { transform: 'none' } },

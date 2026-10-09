@@ -10,9 +10,11 @@ import { useApp } from '../lib/store'
 import type { FamilyStatus } from '../lib/types'
 import { useAction, useAsync } from '../lib/useAsync'
 
+// مسار الحالة: من الأزرق الفاتح (جديدة) للأزرق الملكي (قيد البحث)،
+// ذهبي عند اللجنة، وأخضر دلالي عند الاعتماد.
 const STATUS_COLOR: Record<FamilyStatus, string> = {
-  new: '#9FC2B8', researching: '#4F8F80', pending_approval: '#B48A3C', approved: '#0E5C4C',
-  suspended: '#C7CFCB', closed: '#E0E5E2', rejected: '#C98475',
+  new: '#A9BBDD', researching: '#365BCB', pending_approval: '#C69B58', approved: '#0F7B5F',
+  suspended: '#95A2B6', closed: '#D7DEEB', rejected: '#B3382C',
 }
 
 export default function Dashboard() {

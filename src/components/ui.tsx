@@ -34,7 +34,7 @@ export function Button({ kind = 'secondary', busy, size = 'md', className, child
 
 // ---------- Status ----------
 const statusStyle: Record<FamilyStatus, { cls: string; dot: string }> = {
-  new: { cls: 'bg-brand-tint text-brand', dot: 'bg-brand/60' },
+  new: { cls: 'bg-ink/[.05] text-ink-soft', dot: 'bg-ink-faint' },
   researching: { cls: 'bg-brand-tint text-brand', dot: 'bg-brand' },
   pending_approval: { cls: 'bg-gold-tint text-gold-ink', dot: 'bg-gold' },
   approved: { cls: 'bg-ok-tint text-ok', dot: 'bg-ok' },
@@ -64,8 +64,17 @@ export function Chip({ children, tone = 'neutral' }: { children: ReactNode; tone
 }
 
 /** ميزان الاحتياج: خط ذهبي على مسار رفيع، والرقم جنبه — العنصر المميز في هوية أثر */
+/**
+ * درجة الاحتياج: اللون هنا يحمل معنى، مش زينة.
+ * شديد = أحمر (محتاج تدخل)، متوسط = ذهبي، منخفض = أزرق هادي.
+ */
+const NEED_TONE = (score: number) =>
+  score >= 70 ? { bar: 'bg-bad', text: 'text-bad', level: 'شديد' }
+    : score >= 45 ? { bar: 'bg-gold', text: 'text-gold-ink', level: 'متوسط' }
+      : { bar: 'bg-brand', text: 'text-brand', level: 'منخفض' }
+
 export function NeedGauge({ score, size = 'sm' }: { score: number; size?: 'sm' | 'lg' }) {
-  const level = score >= 70 ? 'شديد' : score >= 45 ? 'متوسط' : 'منخفض'
+  const t = NEED_TONE(score)
   if (size === 'lg') {
     return (
       <div className="w-full min-w-[13rem] md:w-56" title={`درجة الاحتياج ${score} من ١٠٠`}>
@@ -74,16 +83,16 @@ export function NeedGauge({ score, size = 'sm' }: { score: number; size?: 'sm' |
           <span><span className="num text-[28px] font-semibold leading-none text-ink">{score.toLocaleString('ar-EG')}</span><span className="text-sm text-ink-faint"> / ١٠٠</span></span>
         </div>
         <div className="relative mt-2 h-2 overflow-hidden rounded-full bg-line">
-          <div className="absolute inset-y-0 right-0 rounded-full bg-gradient-to-l from-gold-soft to-gold" style={{ width: `${score}%` }} />
+          <div className={clsx('absolute inset-y-0 right-0 rounded-full', t.bar)} style={{ width: `${score}%` }} />
         </div>
-        <div className="mt-1 text-xs font-medium text-gold-ink">احتياج {level}</div>
+        <div className={clsx('mt-1 text-xs font-medium', t.text)}>احتياج {t.level}</div>
       </div>
     )
   }
   return (
-    <div className="flex items-center gap-2" title={`درجة الاحتياج ${score} من ١٠٠ — ${level}`}>
+    <div className="flex items-center gap-2" title={`درجة الاحتياج ${score} من ١٠٠ — ${t.level}`}>
       <div className="relative h-1.5 w-16 overflow-hidden rounded-full bg-line">
-        <div className="absolute inset-y-0 right-0 rounded-full bg-gold" style={{ width: `${score}%`, opacity: 0.4 + (score / 100) * 0.6 }} />
+        <div className={clsx('absolute inset-y-0 right-0 rounded-full', t.bar)} style={{ width: `${score}%` }} />
       </div>
       <span className="num w-6 text-sm font-semibold text-ink">{score.toLocaleString('ar-EG')}</span>
     </div>
