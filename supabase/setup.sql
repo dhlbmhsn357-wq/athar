@@ -1779,6 +1779,20 @@ grant execute on all functions in schema public to authenticated;
 grant execute on function needs_setup() to anon;
 
 
+-- >>>>>>>>>> supabase/migrations/0011_due_day.sql
+-- ============================================================
+-- 0011: يوم الاستحقاق من ١ لـ ٣١
+--
+-- القيد القديم كان ١–٢٨ عشان يضمن إن اليوم موجود في كل الشهور.
+-- بس ده بيمنع متبرع بيحوّل يوم ٣٠ من إنه يسجّل يومه الحقيقي.
+-- التوليد في generate_month_dues أصلًا بيقصّ اليوم على آخر يوم في
+-- الشهر (least(due_day, آخر يوم))، فـ ٣١ في فبراير بتبقى ٢٨/٢٩.
+-- ============================================================
+alter table pledges drop constraint if exists pledges_due_day_check;
+alter table pledges add constraint pledges_due_day_check
+  check (due_day between 1 and 31);
+
+
 -- >>>>>>>>>> supabase/seed.sql
 -- ============================================================
 -- بيانات أولية: التصنيفات، المناطق، الإعدادات، الصناديق

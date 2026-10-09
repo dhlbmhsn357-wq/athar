@@ -1,5 +1,6 @@
 import { needScore } from '../needScore'
 import { arNorm } from '../arabic'
+import { daysInMonth } from '../period'
 import { canEditFamily, canSeeFamily, hasRole, supervisedAreas, type FamilyAccess } from '../permissions'
 import type {
   AppUser, ApprovalRequest, Area, DashboardStats, DocumentRec, Duplicate, Family, FamilyFilter, FamilyFull,
@@ -611,7 +612,7 @@ export class DemoRepo implements Repo {
       if (this.s.dues.some((d) => d.pledge_id === p.id && d.period === period)) continue
       this.s.dues.push({
         id: `du-${uid()}`, pledge_id: p.id, period,
-        due_date: `${period}-${String(Math.min(p.due_day || 1, 28)).padStart(2, '0')}`,
+        due_date: `${period}-${String(Math.min(p.due_day || 1, daysInMonth(period))).padStart(2, '0')}`,
         expected_amount: p.amount, paid_amount: 0, status: 'pending',
       })
       n++

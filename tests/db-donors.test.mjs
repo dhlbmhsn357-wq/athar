@@ -75,16 +75,22 @@ ok((await one(`select generate_month_dues('2027-03') n`)).n === 0, 'running it a
 const due = await rootOne(`select id, due_date, expected_amount, status from pledge_dues limit 1`)
 ok(due.due_date.toISOString().slice(0, 10) === '2027-03-05', `the due date follows due_day (${due.due_date.toISOString().slice(0, 10)})`)
 ok(Number(due.expected_amount) === 500, 'the expected amount comes from the pledge')
-// السكيما نفسها بتقيّد يوم الاستحقاق بـ ١-٢٨، فشهر فبراير مايفيضش أبدًا
-await db.exec(`reset role; update pledges set due_day = 28; set role authenticated;`)
+// يوم الاستحقاق ممكن يكون لحد ٣١، والتوليد بيقصّه على آخر يوم في الشهر
+await db.exec(`reset role; update pledges set due_day = 31; set role authenticated;`)
 await as(3)
 await db.query(`select generate_month_dues('2027-02')`)
 const feb = await rootOne(`select due_date from pledge_dues where period = '2027-02'`)
-ok(feb.due_date.toISOString().slice(0, 10) === '2027-02-28', `February lands on the 28th (${feb.due_date.toISOString().slice(0, 10)})`)
+ok(feb.due_date.toISOString().slice(0, 10) === '2027-02-28', `a 31st due day lands on the 28th in February (${feb.due_date.toISOString().slice(0, 10)})`)
+await db.query(`select generate_month_dues('2027-04')`)
+const apr = await rootOne(`select due_date from pledge_dues where period = '2027-04'`)
+ok(apr.due_date.toISOString().slice(0, 10) === '2027-04-30', `and on the 30th in April (${apr.due_date.toISOString().slice(0, 10)})`)
 await db.exec(`reset role`)
+let dayOk = true
+try { await db.query(`update pledges set due_day = 30`) } catch { dayOk = false }
+ok(dayOk, 'the schema accepts a due day after the 28th')
 let badDay = true
-try { await db.query(`update pledges set due_day = 30`) } catch { badDay = false }
-ok(!badDay, 'the schema refuses a due day after the 28th')
+try { await db.query(`update pledges set due_day = 32`) } catch { badDay = false }
+ok(!badDay, 'the schema still refuses a day outside the month')
 
 console.log('\n— التحصيل')
 await as(3)

@@ -10,19 +10,13 @@ import { useApp } from '../lib/store'
 import type { DonorRow, MoneyType, PayMethod, PledgeDue } from '../lib/types'
 import { useAction, useAsync } from '../lib/useAsync'
 import { periodLabel, reminderText, waLink } from '../lib/whatsapp'
+import { monthOptions, thisMonth } from '../lib/period'
 
 const MONEY_TYPE: Record<MoneyType, string> = {
   zakat: 'زكاة', sadaqa: 'صدقة', orphan: 'كفالة يتيم', restricted: 'مخصص لحالة',
 }
 const METHOD: Record<PayMethod, string> = {
   cash: 'نقدي', instapay: 'إنستاباي', wallet: 'محفظة إلكترونية', bank: 'تحويل بنكي',
-}
-
-const thisMonth = () => new Date().toISOString().slice(0, 7)
-/** آخر ١٢ شهر للاختيار منهم */
-const recentMonths = () => {
-  const d = new Date()
-  return Array.from({ length: 12 }, (_, i) => new Date(d.getFullYear(), d.getMonth() - i, 1).toISOString().slice(0, 7))
 }
 
 /** حالة الاستحقاق بشكل مفهوم: متأخر = مستحق فات ميعاده ولسه ما اتحصّلش */
@@ -119,7 +113,7 @@ export default function Donors() {
           <input className="field pr-10" placeholder="ابحث باسم المتبرع أو رقمه" value={q} onChange={(e) => setQ(e.target.value)} />
         </div>
         <select className="field w-auto min-w-[9rem]" value={period} onChange={(e) => setPeriod(e.target.value)} aria-label="الشهر">
-          {recentMonths().map((m) => <option key={m} value={m}>{periodLabel(m)}</option>)}
+          {monthOptions(period).map((m) => <option key={m} value={m}>{periodLabel(m)}</option>)}
         </select>
         {canEdit && s?.dues_total === 0 && (
           <Button busy={busy} onClick={generate}><Plus className="h-4 w-4" /> ابدأ تحصيل الشهر</Button>
@@ -303,9 +297,9 @@ function DonorModal({ row, onClose, onDone }: { row: DonorRow | null; onClose: (
               <input className="field num" inputMode="numeric" value={f.monthly || ''}
                 onChange={(e) => up({ monthly: Number(e.target.value.replace(/\D/g, '')) || 0 })} />
             </Field>
-            <Field label="يوم الاستحقاق" hint="من ١ لـ ٢٨">
-              <input type="number" min={1} max={28} className="field num" value={f.due_day}
-                onChange={(e) => up({ due_day: Math.min(28, Math.max(1, Number(e.target.value) || 1)) })} />
+            <Field label="يوم الاستحقاق" hint="من ١ لـ ٣١ — والشهر القصير بياخد آخر يوم فيه">
+              <input type="number" min={1} max={31} className="field num" value={f.due_day}
+                onChange={(e) => up({ due_day: Math.min(31, Math.max(1, Number(e.target.value) || 1)) })} />
             </Field>
             <Field label="نوع المال">
               <select className="field" value={f.money_type} onChange={(e) => up({ money_type: e.target.value as MoneyType })}>

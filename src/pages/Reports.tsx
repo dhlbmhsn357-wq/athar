@@ -9,12 +9,7 @@ import { HOUSING_LABEL, STATUS_LABEL, STATUS_ORDER, date, money } from '../lib/l
 import { areaName, useApp, userName } from '../lib/store'
 import { useAction, useAsync } from '../lib/useAsync'
 import { periodLabel } from '../lib/whatsapp'
-
-const thisMonth = () => new Date().toISOString().slice(0, 7)
-const recentMonths = () => {
-  const d = new Date()
-  return Array.from({ length: 18 }, (_, i) => new Date(d.getFullYear(), d.getMonth() - i, 1).toISOString().slice(0, 7))
-}
+import { monthOptions, thisMonth } from '../lib/period'
 
 export default function Reports() {
   const [sp, setSp] = useSearchParams()
@@ -31,7 +26,7 @@ export default function Reports() {
             {!family && (
               <select className="field w-auto" value={period} aria-label="الشهر"
                 onChange={(e) => { setPeriod(e.target.value); setSp({ period: e.target.value }, { replace: true }) }}>
-                {recentMonths().map((m) => <option key={m} value={m}>{periodLabel(m)}</option>)}
+                {monthOptions(period).map((m) => <option key={m} value={m}>{periodLabel(m)}</option>)}
               </select>
             )}
             {family && <Button onClick={() => setSp({}, { replace: true })}>التقرير الشهري</Button>}
