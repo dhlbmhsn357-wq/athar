@@ -45,11 +45,14 @@ export interface Repo {
   /** السبب إلزامي — بيتكتب في سجل التدقيق */
   setFamilyStatus(id: string, status: Family['status'], note: string): Promise<void>
   findDuplicates(nationalId: string | null, phones: string[], excludeId?: string): Promise<Duplicate[]>
+  /** حذف ناعم: السطر بيفضل في القاعدة والسجل، وبيختفي من الشاشات. السبب إلزامي. */
+  deleteFamily(id: string, note: string): Promise<void>
   saveMember(m: Omit<FamilyMember, 'id'> & { id?: string }): Promise<void>
   removeMember(id: string): Promise<void>
   addAssessment(a: Omit<Assessment, 'id' | 'created_at'>): Promise<void>
   addDocument(familyId: string, kind: string, file: File, sensitive: boolean): Promise<DocumentRec>
   documentUrl(doc: DocumentRec): Promise<string>
+  removeDocument(id: string, note: string): Promise<void>
 
   // اللجنة
   submitForApproval(familyId: string, summary: string, urgent: boolean): Promise<void>

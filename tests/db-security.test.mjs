@@ -40,6 +40,7 @@ const deny = async (m, sql) => { try { await db.exec(sql); ok(false, `${m} — �
 
 const U = (n) => `00000000-0000-0000-0000-00000000000${n}`
 const root_ = async (s) => { await db.exec(`reset role; ${s}`) }
+const rootOne = async (sql) => { await db.exec('reset role'); return (await q(sql))[0] }
 const as = async (n) => { await db.exec(`reset role; delete from auth._uid; insert into auth._uid values ('${U(n)}'); set role authenticated;`) }
 
 // 1 مدير · 2 مشرف على حي · 3 باحث · 4 موزّع · 5 عضو لجنة · 6 حساب من غير أدوار
@@ -192,6 +193,41 @@ await as(1)
 const note = await one(`select new ->> 'status_note' as note from audit_log
   where table_name = 'families' and new ->> 'status_note' is not null order by id desc limit 1`)
 ok(note?.note === 'سافرت برّه البلد', 'the reason is written to the audit log')
+
+console.log('\n— الحذف')
+await as(2)
+await deny('a supervisor cannot delete a case', `select delete_family('${fam.id}', 'سبب')`)
+await as(1)
+await deny('a case cannot be deleted without a reason', `select delete_family('${fam.id}', '   ')`)
+await allow('the admin deletes a case with a reason', `select delete_family('${fam.id}', 'اتسجلت بالغلط مرتين')`)
+ok((await one(`select count(*)::int n from families where id = '${fam.id}'`)).n === 0,
+  'the deleted case disappears from every list')
+ok((await rootOne(`select count(*)::int n from families where id = '${fam.id}' and deleted_at is not null`)).n === 1,
+  'but the row is still in the database with its reason')
+await as(1)
+ok((await one(`select can_see_family('${fam.id}') v`)).v === false,
+  'a direct link to a deleted case shows nothing')
+// الرقم القومي بيترجع متاح عشان ينفع تسجّلها من جديد صح
+await as(1)
+await allow('the national id is free again', `
+  update families set national_id = '29001011234567' where id = '${fam.id}';
+  insert into families (head_name, national_id, area_id, created_by)
+  values ('أم محمد (تسجيل صحيح)', '29001011234567', '${area.id}', '${U(1)}')`)
+await allow('the admin restores a deleted case', `select restore_family('${fam.id}')`)
+ok((await one(`select count(*)::int n from families where id = '${fam.id}'`)).n === 1, 'the restored case is back')
+
+await as(1)
+const doc = await one(`select id from documents where is_sensitive order by created_at desc limit 1`)
+await as(4)
+await deny('an outsider cannot remove a document', `select remove_document('${doc.id}', 'سبب')`)
+await as(1)
+await deny('a document cannot be removed without a reason', `select remove_document('${doc.id}', ' ')`)
+await allow('the admin removes a document with a reason', `select remove_document('${doc.id}', 'صورة مش واضحة')`)
+ok((await one(`select count(*)::int n from documents where id = '${doc.id}'`)).n === 0, 'the document is gone from the list')
+const left = await one(`select count(*)::int n from storage.objects`)
+const gone = await one(`select count(*)::int n from storage.objects where name like '%m.pdf'`)
+ok(gone.n === 0 && left.n === 1,
+  `and its file can no longer be opened from storage (the other file is still there: ${left.n})`)
 
 console.log('\n— سجل التدقيق')
 await root_('')

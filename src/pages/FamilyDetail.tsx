@@ -1,4 +1,4 @@
-import { FileText, Lock, Pencil, Phone, Plus, Send, Upload } from 'lucide-react'
+import { FileText, Lock, Pencil, Phone, Plus, Send, Trash2, Upload } from 'lucide-react'
 import { useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import RequestCard from '../components/RequestCard'
@@ -20,7 +20,7 @@ export default function FamilyDetail() {
   const { id } = useParams()
   const { data: f, loading, error, reload } = useAsync(() => repo.getFamily(id!), [id])
   const [tab, setTab] = useState<Tab>('info')
-  const [modal, setModal] = useState<'submit' | 'status' | 'task' | 'assessment' | null>(null)
+  const [modal, setModal] = useState<'submit' | 'status' | 'task' | 'assessment' | 'delete' | null>(null)
   const { user, areas } = useApp()
   const nav = useNavigate()
 
@@ -61,6 +61,7 @@ export default function FamilyDetail() {
         {canEdit && <Button onClick={() => nav(`/families/${f.id}/edit`)}><Pencil className="h-4 w-4" /> تعديل البيانات</Button>}
         {can.manageTasks(u) && <Button onClick={() => setModal('task')}><Plus className="h-4 w-4" /> إسناد مهمة</Button>}
         {canStatus && f.status !== 'pending_approval' && <Button kind="ghost" onClick={() => setModal('status')}>إيقاف / إنهاء</Button>}
+        {hasRole(u, 'admin') && <Button kind="ghost" onClick={() => setModal('delete')}><Trash2 className="h-4 w-4" /> حذف</Button>}
       </div>
 
       {f.open_request && (
@@ -84,13 +85,14 @@ export default function FamilyDetail() {
       {tab === 'info' && <InfoTab f={f} />}
       {tab === 'members' && <MembersTab f={f} canEdit={canEdit} reload={reload} />}
       {tab === 'research' && <ResearchTab f={f} />}
-      {tab === 'docs' && <DocsTab f={f} reload={reload} />}
+      {tab === 'docs' && <DocsTab f={f} reload={reload} canEdit={canEdit} />}
       {tab === 'tasks' && <FamilyTasks familyId={f.id} familyName={f.head_name} />}
       {tab === 'history' && <HistoryTab f={f} />}
 
       {modal === 'submit' && <SubmitModal f={f} onClose={() => setModal(null)} onDone={reload} />}
       {modal === 'status' && <StatusModal f={f} onClose={() => setModal(null)} onDone={reload} />}
       {modal === 'assessment' && <AssessmentModal f={f} onClose={() => setModal(null)} onDone={() => { reload(); setTab('research') }} />}
+      {modal === 'delete' && <DeleteModal f={f} onClose={() => setModal(null)} />}
       {modal === 'task' && <TaskModal open onClose={() => setModal(null)} onSaved={() => setTab('tasks')} familyId={f.id} familyName={f.head_name} />}
     </div>
   )
@@ -252,10 +254,17 @@ function AssessmentModal({ f, onClose, onDone }: { f: FamilyFull; onClose: () =>
 }
 
 // ---------- المستندات ----------
-function DocsTab({ f, reload }: { f: FamilyFull; reload: () => void }) {
+function DocsTab({ f, reload, canEdit }: { f: FamilyFull; reload: () => void; canEdit: boolean }) {
   const [kind, setKind] = useState('national_id')
   const [file, setFile] = useState<File | null>(null)
   const { busy, act } = useAction()
+  const [removing, setRemoving] = useState<FamilyFull['documents'][number] | null>(null)
+  const [why, setWhy] = useState('')
+  const remove = () => act(async () => {
+    if (!why.trim()) throw new Error('اكتب سبب الإزالة')
+    await repo.removeDocument(removing!.id, why.trim())
+    setRemoving(null); setWhy(''); reload()
+  }, 'اتشال المستند')
   const upload = () => act(async () => {
     if (!file) throw new Error('اختار الملف')
     await repo.addDocument(f.id, kind, file, SENSITIVE_DOC_KINDS.has(kind))
@@ -278,12 +287,24 @@ function DocsTab({ f, reload }: { f: FamilyFull; reload: () => void }) {
                   <div className="flex items-center gap-1.5 font-medium">{d.is_sensitive && <Lock className="h-3.5 w-3.5 text-bad" />}{DOC_KINDS[d.kind] ?? d.kind}</div>
                   <div className="truncate text-xs text-ink-faint">{d.file_name} · {userName(d.created_by)} · {date(d.created_at)}</div>
                 </div>
-                <Button kind="ghost" onClick={() => open(d)}>فتح</Button>
+                <div className="flex shrink-0 gap-1">
+                  <Button kind="ghost" onClick={() => open(d)}>فتح</Button>
+                  {canEdit && <Button kind="ghost" aria-label="إزالة المستند" onClick={() => setRemoving(d)}><Trash2 className="h-4 w-4" /></Button>}
+                </div>
               </li>
             ))}
           </ul>
         )}
       </Panel>
+      <Modal open={!!removing} onClose={() => setRemoving(null)} title="إزالة مستند" sub={removing?.file_name}
+        footer={<><Button kind="danger" busy={busy} onClick={remove}>إزالة</Button><Button kind="ghost" onClick={() => setRemoving(null)}>رجوع</Button></>}>
+        <div className="space-y-3 text-sm">
+          <p>الملف مش هيبقى مفتوح من المنصة تاني، والإزالة بتتسجّل في سجل الحالة باسمك.</p>
+          <Field label="سبب الإزالة" hint="مثلًا: صورة مش واضحة أو اترفعت في الملف الغلط">
+            <input className="field" autoFocus value={why} onChange={(e) => setWhy(e.target.value)} />
+          </Field>
+        </div>
+      </Modal>
       <Modal open={!!preview} onClose={() => setPreview(null)} title={preview?.name ?? ''} wide>
         {preview && (preview.url.startsWith('data:image') || /\.(png|jpe?g|webp|gif)(\?|$)/i.test(preview.url)
           ? <img src={preview.url} alt={preview.name} className="mx-auto max-h-[60vh] rounded" />
@@ -371,6 +392,32 @@ function SubmitModal({ f, onClose, onDone }: { f: FamilyFull; onClose: () => voi
         </Field>
         <Check checked={urgent} onChange={setUrgent}>حالة عاجلة</Check>
         {q && <p className="text-xs text-ink-faint">محتاجة {q.mode === 'count' ? `${(urgent ? q.urgent : q.normal).toLocaleString('ar-EG')} موافقات` : `موافقة ${(urgent ? q.urgent : q.normal).toLocaleString('ar-EG')}٪ من أعضاء اللجنة`} عشان تتعتمد.</p>}
+      </div>
+    </Modal>
+  )
+}
+
+function DeleteModal({ f, onClose }: { f: FamilyFull; onClose: () => void }) {
+  const { busy, act } = useAction()
+  const nav = useNavigate()
+  const [note, setNote] = useState('')
+  const del = () => act(async () => {
+    if (!note.trim()) throw new Error('اكتب سبب الحذف')
+    await repo.deleteFamily(f.id, note.trim())
+    nav('/families', { replace: true })
+  }, 'اتحذفت الحالة')
+  return (
+    <Modal open onClose={onClose} title="حذف الحالة" sub={f.head_name}
+      footer={<><Button kind="danger" busy={busy} onClick={del}>حذف الحالة</Button><Button kind="ghost" onClick={onClose}>رجوع</Button></>}>
+      <div className="space-y-3 text-sm">
+        <p>
+          الحالة هتختفي من كل الشاشات والكشوف، والرقم القومي بتاعها هيترجع متاح لو
+          احتجت تسجّلها من جديد صح. البيانات والسجل بيفضلوا محفوظين في قاعدة البيانات.
+        </p>
+        <p className="rounded-lg bg-gold-tint px-3 py-2 text-gold-ink">
+          لو الأسرة بس ما بقتش مستحقة، الأنسب «إنهاء الحالة» مش الحذف — الحذف للّي اتسجّل بالغلط.
+        </p>
+        <Field label="سبب الحذف"><input className="field" autoFocus value={note} onChange={(e) => setNote(e.target.value)} /></Field>
       </div>
     </Modal>
   )

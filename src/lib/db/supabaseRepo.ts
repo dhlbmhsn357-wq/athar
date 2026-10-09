@@ -1,4 +1,5 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js'
+import { arNorm } from '../arabic'
 import { STATUS_LABEL } from '../labels'
 import { areaSubtree } from '../permissions'
 import type {
@@ -207,8 +208,14 @@ export class SupabaseRepo implements Repo {
     let q = this.sb.from('families').select(cols, { count: 'exact' }).is('deleted_at', null)
     if (f.q) {
       // PostgREST بيفسّر الرموز دي جوه or(...) — بنشيلها عشان البحث ما يكسرش
-      const s = f.q.trim().replace(/[%,()*{}\\"'.]/g, ' ').trim()
-      q = q.or(`head_name.ilike.%${s}%,code.ilike.%${s}%,national_id.ilike.%${s}%,phones.cs.{${s}}`)
+      const raw = f.q.trim().replace(/[%,()*{}\\"'.]/g, ' ').trim()
+      const name = arNorm(raw)          // «احمد» تلاقي «أحمد»
+      const digits = raw.replace(/\D/g, '')
+      const or: string[] = []
+      if (name) or.push(`search_name.ilike.%${name}%`, `code.ilike.%${raw}%`)
+      // جزء من الرقم كفاية: آخر أرقام التليفون أو نص الرقم القومي
+      if (digits.length >= 3) or.push(`national_id.ilike.%${digits}%`, `search_phones.ilike.%${digits}%`)
+      if (or.length) q = q.or(or.join(','))
     }
     if (f.area_id) q = q.in('area_id', [...areaSubtree(await this.listAreas(), f.area_id)])
     if (f.category_id) q = q.eq('family_categories.category_id', f.category_id)
@@ -274,6 +281,10 @@ export class SupabaseRepo implements Repo {
     check(await this.sb.rpc('set_family_status', { p_family: id, p_status: status, p_note: note }))
   }
 
+  async deleteFamily(id: string, note: string) {
+    check(await this.sb.rpc('delete_family', { p_family: id, p_note: note }))
+  }
+
   async findDuplicates(nationalId: string | null, phones: string[], excludeId?: string) {
     const r = await this.sb.rpc('find_family_duplicates', { p_national_id: nationalId || null, p_phones: phones.filter(Boolean), p_exclude: excludeId ?? null })
     return check(r) as Duplicate[]
@@ -306,6 +317,9 @@ export class SupabaseRepo implements Repo {
       owner_type: 'family', owner_id: familyId, kind, storage_path: path, is_sensitive: sensitive, created_by: await this.uid(),
     }).select('*').single())
     return { ...row, file_name: file.name }
+  }
+  async removeDocument(id: string, note: string) {
+    check(await this.sb.rpc('remove_document', { p_doc: id, p_note: note }))
   }
   async documentUrl(doc: DocumentRec) {
     const r = await this.sb.storage.from('documents').createSignedUrl(doc.storage_path, 300)

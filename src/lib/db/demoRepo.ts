@@ -1,4 +1,5 @@
 import { needScore } from '../needScore'
+import { arNorm } from '../arabic'
 import { canEditFamily, canSeeFamily, hasRole, supervisedAreas, type FamilyAccess } from '../permissions'
 import type {
   AppUser, ApprovalRequest, Area, DashboardStats, DocumentRec, Duplicate, Family, FamilyFilter, FamilyFull,
@@ -180,9 +181,12 @@ export class DemoRepo implements Repo {
     await delay()
     let rows = this.visible(this.me())
     if (f.q) {
-      const q = f.q.trim()
-      rows = rows.filter((x) => x.head_name.includes(q) || x.code.includes(q.toUpperCase()) ||
-        (x.national_id ?? '').includes(q) || x.phones.some((p) => p.includes(q)))
+      const raw = f.q.trim()
+      const name = arNorm(raw)
+      const digits = raw.replace(/\D/g, '')
+      rows = rows.filter((x) =>
+        (!!name && (arNorm(x.head_name).includes(name) || x.code.toLowerCase().includes(name)))
+        || (digits.length >= 3 && ((x.national_id ?? '').includes(digits) || x.phones.some((p) => p.includes(digits)))))
     }
     if (f.area_id) {
       const sub = new Set([f.area_id, ...this.s.areas.filter((a) => a.parent_id === f.area_id).map((a) => a.id)])
@@ -263,6 +267,23 @@ export class DemoRepo implements Repo {
     this.save()
   }
 
+  async deleteFamily(id: string, note: string) {
+    const u = this.me()
+    if (!hasRole(u, 'admin')) throw new Error('حذف الحالة للمدير بس')
+    if (!note.trim()) throw new Error('اكتب سبب الحذف')
+    const f = this.s.families.find((x) => x.id === id)
+    if (!f) throw new Error('الحالة مش موجودة')
+    if (this.s.requests.some((r) => r.entity_id === id && r.status === 'open')) {
+      throw new Error('الحالة مرفوعة للجنة — اسحب الطلب الأول')
+    }
+    // في الإنتاج ده حذف ناعم (deleted_at) والسطر بيفضل في القاعدة؛
+    // النسخة التجريبية على الجهاز بس، فبتشيله خالص.
+    this.log(id, 'deleted', `اتحذفت: ${note.trim()}`)
+    this.s.families = this.s.families.filter((x) => x.id !== id)
+    this.s.members = this.s.members.filter((m) => m.family_id !== id)
+    this.save()
+  }
+
   async findDuplicates(nationalId: string | null, phones: string[], excludeId?: string): Promise<Duplicate[]> {
     const ps = new Set(phones.filter(Boolean))
     const out: Duplicate[] = []
@@ -317,6 +338,20 @@ export class DemoRepo implements Repo {
     this.save()
     return d
   }
+  async removeDocument(id: string, note: string) {
+    const u = this.me()
+    if (!note.trim()) throw new Error('اكتب سبب الإزالة')
+    const d = this.s.documents.find((x) => x.id === id)
+    if (!d) throw new Error('المستند مش موجود')
+    const f = this.s.families.find((x) => x.id === d.owner_id)
+    if (!hasRole(u, 'admin') && !(f && canEditFamily(u, f, this.s.areas, this.access(u)))) {
+      throw new Error('مش من صلاحيتك تشيل المستند ده')
+    }
+    this.s.documents = this.s.documents.filter((x) => x.id !== id)
+    this.log(d.owner_id, 'document', `إزالة مستند: ${d.file_name} — ${note.trim()}`)
+    this.save()
+  }
+
   async documentUrl(doc: DocumentRec) { return doc.data_url ?? '' }
 
   // ---------- اللجنة ----------
