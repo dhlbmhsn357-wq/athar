@@ -21,7 +21,12 @@
 }
 
 @layer components {
-  .card { @apply rounded-xl border border-line bg-white shadow-card; }
+  /*
+   * min-w-0: البطاقة جوه grid أو flex بتاخد عرض محتواها الطبيعي،
+   * فاسم ملف طويل من غير مسافات كان بيوسّع الصفحة كلها على الموبايل
+   * ويخلّيها تتزحلق يمين وشمال. min-width:0 بتخلي truncate تشتغل فعلًا.
+   */
+  .card { @apply min-w-0 rounded-xl border border-line bg-white shadow-card; }
 
   .field {
     @apply h-11 w-full rounded border border-line bg-[#FBFCFE] px-3.5 text-ink transition-colors

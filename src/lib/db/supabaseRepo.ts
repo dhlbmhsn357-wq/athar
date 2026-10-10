@@ -274,7 +274,10 @@ export class SupabaseRepo implements Repo {
     return {
       ...toFamily(fr.data as unknown as FamilyRow),
       members: members.data ?? [], assessments: assessments.data ?? [],
-      documents: (documents.data ?? []).map((d) => ({ ...d, file_name: d.storage_path.split('/').pop()?.replace(/^[0-9a-f-]{36}-/, '') ?? d.storage_path })),
+      documents: (documents.data ?? []).map((d) => ({
+        ...d,
+        file_name: d.file_name || d.storage_path.split('/').pop()?.replace(/^[0-9a-f-]{36}-/, '') || d.storage_path,
+      })),
       history,
       open_request: req.data ? this.toRequest(req.data) : null,
     }
@@ -345,10 +348,16 @@ export class SupabaseRepo implements Repo {
   }
 
   async addDocument(familyId: string, kind: string, file: File, sensitive: boolean): Promise<DocumentRec> {
-    const path = `families/${familyId}/${crypto.randomUUID()}-${file.name}`
-    check(await this.sb.storage.from('documents').upload(path, file))
+    // مفتاح التخزين بيتولّد نضيف: مفيش مسافات ولا عربي ولا رموز.
+    // أسماء زي "Screenshot 2026-10-10 at 15.53.12.png" كانت بتعمل
+    // مفتاح مكسور فالملف مايفتحش بعدين. الاسم الأصلي بيتخزّن في
+    // العمود file_name وبيتعرض زي ما هو.
+    const ext = (file.name.match(/\.([A-Za-z0-9]{1,8})$/)?.[1] ?? 'bin').toLowerCase()
+    const path = `families/${familyId}/${crypto.randomUUID()}.${ext}`
+    check(await this.sb.storage.from('documents').upload(path, file, { contentType: file.type || undefined }))
     const row = check(await this.sb.from('documents').insert({
-      owner_type: 'family', owner_id: familyId, kind, storage_path: path, is_sensitive: sensitive,
+      owner_type: 'family', owner_id: familyId, kind, storage_path: path,
+      is_sensitive: sensitive, file_name: file.name,
     }).select('*').single())
     return { ...row, file_name: file.name }
   }
@@ -356,8 +365,13 @@ export class SupabaseRepo implements Repo {
     check(await this.sb.rpc('remove_document', { p_doc: id, p_note: note }))
   }
   async documentUrl(doc: DocumentRec) {
-    const r = await this.sb.storage.from('documents').createSignedUrl(doc.storage_path, 300)
-    return check(r).signedUrl
+    const r = await this.sb.storage.from('documents').createSignedUrl(doc.storage_path, 600)
+    if (r.error) {
+      throw new Error(/not found|does not exist/i.test(r.error.message)
+        ? 'الملف مش موجود في التخزين — غالبًا اترفع بمشكلة، ارفعه تاني'
+        : `مش قادر أفتح الملف: ${r.error.message}`)
+    }
+    return r.data.signedUrl
   }
 
   // ---------- اللجنة ----------

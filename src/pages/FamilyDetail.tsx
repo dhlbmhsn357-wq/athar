@@ -289,11 +289,13 @@ function DocsTab({ f, reload, canEdit }: { f: FamilyFull; reload: () => void; ca
     setFile(null); reload()
   }, 'اترفع المستند')
   const [preview, setPreview] = useState<{ name: string; url: string } | null>(null)
-  const open = async (d: FamilyFull['documents'][number]) => {
+  const [broken, setBroken] = useState(false)
+  const open = (d: FamilyFull['documents'][number]) => act(async () => {
     const url = await repo.documentUrl(d)
-    if (url) setPreview({ name: DOC_KINDS[d.kind] ?? d.file_name, url })
-    else useApp.getState().notify('الملف ده كبير على النسخة التجريبية فمتحفظش، جرّب صورة أصغر', 'bad')
-  }
+    if (!url) throw new Error('الملف ده كبير على النسخة التجريبية فمتحفظش، جرّب صورة أصغر')
+    setBroken(false)
+    setPreview({ name: DOC_KINDS[d.kind] ?? d.file_name, url })
+  })
   return (
     <div className="grid gap-5 lg:grid-cols-3">
       <Panel pad={false} className="lg:col-span-2" title="المستندات">
@@ -323,10 +325,21 @@ function DocsTab({ f, reload, canEdit }: { f: FamilyFull; reload: () => void; ca
           </Field>
         </div>
       </Modal>
-      <Modal open={!!preview} onClose={() => setPreview(null)} title={preview?.name ?? ''} wide>
-        {preview && (preview.url.startsWith('data:image') || /\.(png|jpe?g|webp|gif)(\?|$)/i.test(preview.url)
-          ? <img src={preview.url} alt={preview.name} className="mx-auto max-h-[60vh] rounded" />
-          : <a href={preview.url} target="_blank" rel="noopener noreferrer" className="text-brand underline">فتح الملف في صفحة جديدة</a>)}
+      <Modal open={!!preview} onClose={() => setPreview(null)} title={preview?.name ?? ''} wide
+        footer={preview && (
+          <a href={preview.url} target="_blank" rel="noopener noreferrer"
+            className="inline-flex h-10 items-center gap-2 rounded border border-line bg-white px-4 text-sm font-medium text-ink hover:bg-mist">
+            فتح في صفحة جديدة
+          </a>
+        )}>
+        {preview && (
+          broken
+            ? <p className="text-sm text-ink-soft">
+                الملف ده مش صورة أو المتصفح مش عارف يعرضه هنا — افتحه في صفحة جديدة من الزرار تحت.
+              </p>
+            : <img src={preview.url} alt={preview.name} onError={() => setBroken(true)}
+                className="mx-auto max-h-[60vh] w-auto max-w-full rounded" />
+        )}
       </Modal>
       <Panel title="رفع مستند">
         <div className="space-y-3">

@@ -32,15 +32,15 @@ export function Sheet({ org, title, subtitle, children }:
 
       <div className="space-y-7 px-7 py-6">{children}</div>
 
-      <footer className="flex items-end justify-between gap-6 rounded-b-xl border-t border-line bg-paper px-7 py-5 print:rounded-none">
+      <footer className="flex flex-wrap items-end justify-between gap-6 rounded-b-xl border-t border-line bg-paper px-7 py-5 print:flex-nowrap print:rounded-none">
         <p className="max-w-sm text-[11px] leading-relaxed text-ink-soft">
           تقرير متولّد من منصة «أثر» لإدارة العمل الخيري. الأرقام محسوبة وقت الإصدار
           من سجلات {org}.
         </p>
-        <div className="flex gap-8 text-center">
+        <div className="flex flex-wrap gap-8 text-center">
           {['المحاسب', 'مدير الجمعية'].map((s) => (
             <div key={s}>
-              <div className="h-9 w-32 border-b border-dashed border-line-strong" />
+              <div className="h-9 w-28 border-b border-dashed border-line-strong sm:w-32" />
               <div className="mt-1 text-[11px] text-ink-faint">{s}</div>
             </div>
           ))}
