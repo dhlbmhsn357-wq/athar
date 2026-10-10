@@ -338,6 +338,7 @@ export interface MonthReport {
 /** أنواع السجلات اللي ينفع تتحذف حذف ناعم وترجع تاني */
 export type DeletableEntity =
   | 'family' | 'donor' | 'member' | 'volunteer' | 'task' | 'assessment' | 'area' | 'document' | 'category'
+  | 'aid_plan' | 'item'
 
 export interface DeletedRecord {
   entity: DeletableEntity
@@ -412,4 +413,56 @@ export interface AidPlanInput {
   note?: string | null
   /** أول شهر تبدأ منه المساعدة — «2026-11» مثلًا */
   start_period?: string
+}
+
+// ---------- المخزن والموارد ----------
+export interface StoreItem {
+  id: string
+  name: string
+  unit: string
+  category: string | null
+  est_value: number
+  qty: number
+  in_qty: number
+  out_qty: number
+  last_move: string | null
+}
+
+export interface StockMove {
+  id: string
+  item_id: string
+  qty: number
+  direction: 'in' | 'out'
+  donor_id: string | null
+  source_name: string | null
+  family_id: string | null
+  note: string | null
+  est_value: number
+  created_at: string
+  created_by: string | null
+}
+
+export interface ItemInput {
+  id?: string
+  name: string
+  unit: string
+  category?: string | null
+  est_value: number
+  note?: string | null
+}
+
+export interface ResourcesSummary {
+  cash_total: number
+  funds: { name: string; kind: string; balance: number }[]
+  donated_total: number
+  spent_total: number
+  /** تبرعات مربوطة بتعهد شهري */
+  regular_total: number
+  /** تبرعات لمرة واحدة */
+  one_off_total: number
+  regular_donors: number
+  donors_total: number
+  items_count: number
+  stock_value: number
+  in_this_month: number
 }

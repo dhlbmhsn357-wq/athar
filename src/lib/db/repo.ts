@@ -4,6 +4,7 @@ import type {
   Settings, Task, TaskStatus, Volunteer, VoteChoice,
   Donation, DonorInput, DonorRow, MonthReport, MonthSummary, PayMethod, Receipt,
   AidDue, AidPlan, AidPlanInput, AidRow, AidSummary, AidType,
+  ItemInput, ResourcesSummary, StockMove, StoreItem,
   DeletableEntity, DeletedRecord,
 } from '../types'
 
@@ -133,6 +134,20 @@ export interface Repo {
   /** ماتسلّمتش — بسبب مكتوب */
   failAid(dueId: string, note: string): Promise<void>
   aidSummary(period: string): Promise<AidSummary>
+
+  // المخزن والموارد (المرحلة ٤)
+  /** الأصناف وأرصدتها في المخزن */
+  listStock(): Promise<StoreItem[]>
+  /** حركة صنف واحد: جه منين وراح لمين */
+  itemMoves(itemId: string): Promise<StockMove[]>
+  saveItem(i: ItemInput): Promise<string>
+  /** استلام تبرع عيني — المصدر متبرع مسجّل أو اسم مكتوب */
+  stockIn(p: { item_id: string; qty: number; donor_id?: string | null; source?: string | null; note?: string | null; value?: number | null }): Promise<string>
+  /** صرف من المخزن لأسرة */
+  stockOut(p: { item_id: string; qty: number; family_id?: string | null; note?: string | null }): Promise<string>
+  cancelStockMove(moveId: string, reason: string): Promise<void>
+  /** ملخص الموارد: فلوس وعيني */
+  resources(): Promise<ResourcesSummary>
 
   /** بيانات التقرير الشهري */
   monthReport(period: string): Promise<MonthReport>

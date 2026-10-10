@@ -8,6 +8,7 @@ import type {
   DonorInput, DonorRow, MonthReport, MonthSummary, Receipt,
   DeletableEntity, DeletedRecord,
   AidPlanInput, AidRow, AidSummary, AidType,
+  ItemInput, ResourcesSummary, StoreItem,
 } from '../types'
 import { normalizeUsername, passwordError, usernameError } from '../accounts'
 import type { MemberUpdate, NewMember } from '../types'
@@ -25,7 +26,7 @@ function load(): DemoState {
     const raw = localStorage.getItem(KEY)
     if (raw) {
       const s = JSON.parse(raw) as DemoState
-      if (s.version >= 2 && s.version <= 6) return migrate(s)
+      if (s.version >= 2 && s.version <= 7) return migrate(s)
     }
   } catch { /* storage unavailable: fall back to fresh state */ }
   return buildEmptyState()
@@ -38,8 +39,10 @@ function load(): DemoState {
 function migrate(s: DemoState): DemoState {
   return {
     ...s,
-    version: 6,
+    version: 7,
     trash: s.trash ?? [],
+    items: s.items ?? [],
+    moves: s.moves ?? [],
     aidPlans: s.aidPlans ?? [],
     aidDues: s.aidDues ?? [],
     donors: s.donors ?? [],
@@ -1082,6 +1085,131 @@ export class DemoRepo implements Repo {
       pending: rows.filter((d) => d.status === 'pending').length,
       failed: rows.filter((d) => d.status === 'failed').length,
       late: rows.filter((d) => d.status === 'pending' && d.due_date < today).length,
+    }
+  }
+
+  // ---------- المخزن والموارد ----------
+  private stockOf(itemId: string) {
+    return this.s.moves.filter((m) => m.item_id === itemId)
+      .reduce((t, m) => t + (m.direction === 'in' ? m.qty : -m.qty), 0)
+  }
+
+  async listStock(): Promise<StoreItem[]> {
+    await delay()
+    return this.s.items.map((i) => {
+      const mine = this.s.moves.filter((m) => m.item_id === i.id)
+      const sum = (dir: 'in' | 'out') => mine.filter((m) => m.direction === dir).reduce((t, m) => t + m.qty, 0)
+      return {
+        id: i.id!, name: i.name, unit: i.unit, category: i.category ?? null,
+        est_value: i.est_value, qty: sum('in') - sum('out'),
+        in_qty: sum('in'), out_qty: sum('out'),
+        last_move: mine.length ? mine[mine.length - 1].created_at : null,
+      }
+    }).sort((a, b) => a.name.localeCompare(b.name, 'ar'))
+  }
+
+  async itemMoves(itemId: string) {
+    await delay()
+    return this.s.moves.filter((m) => m.item_id === itemId)
+      .sort((a, b) => b.created_at.localeCompare(a.created_at)).slice(0, 50)
+  }
+
+  async saveItem(i: ItemInput) {
+    if (!hasRole(this.me(), 'admin', 'treasurer', 'distributor')) {
+      throw new Error('المخزن للمدير أو أمين الصندوق أو الموزّع')
+    }
+    const nm = i.name.trim()
+    if (!nm) throw new Error('اكتب اسم الصنف')
+    if (i.est_value < 0) throw new Error('القيمة مايصحّش تكون بالسالب')
+    if (this.s.items.some((x) => x.id !== i.id && arNorm(x.name) === arNorm(nm))) {
+      throw new Error('فيه صنف بنفس الاسم بالفعل')
+    }
+    if (i.id) {
+      const it = this.s.items.find((x) => x.id === i.id)
+      if (!it) throw new Error('الصنف مش موجود')
+      Object.assign(it, { name: nm, unit: i.unit || 'قطعة', category: i.category ?? null, est_value: i.est_value, note: i.note ?? null })
+      this.save()
+      return it.id!
+    }
+    const id = `it-${uid()}`
+    this.s.items.push({ id, name: nm, unit: i.unit || 'قطعة', category: i.category ?? null, est_value: i.est_value, note: i.note ?? null })
+    this.save()
+    return id
+  }
+
+  async stockIn(p: { item_id: string; qty: number; donor_id?: string | null; source?: string | null; note?: string | null; value?: number | null }) {
+    if (!hasRole(this.me(), 'admin', 'treasurer', 'distributor')) {
+      throw new Error('الاستلام للمدير أو أمين الصندوق أو الموزّع')
+    }
+    const it = this.s.items.find((x) => x.id === p.item_id)
+    if (!it) throw new Error('الصنف مش موجود')
+    if (p.qty <= 0) throw new Error('الكمية لازم تكون أكبر من صفر')
+    if (!p.donor_id && !(p.source ?? '').trim()) throw new Error('اكتب مين تبرع بيها — متبرع مسجّل أو اسم')
+    const id = `mv-${uid()}`
+    this.s.moves.push({
+      id, item_id: p.item_id, qty: p.qty, direction: 'in',
+      donor_id: p.donor_id ?? null, source_name: (p.source ?? '').trim() || null,
+      family_id: null, note: p.note?.trim() || null,
+      est_value: p.value ?? it.est_value * p.qty,
+      created_at: nowISO(), created_by: this.me().id,
+    })
+    this.save()
+    return id
+  }
+
+  async stockOut(p: { item_id: string; qty: number; family_id?: string | null; note?: string | null }) {
+    if (!hasRole(this.me(), 'admin', 'treasurer', 'distributor')) {
+      throw new Error('الصرف من المخزن للمدير أو أمين الصندوق أو الموزّع')
+    }
+    const it = this.s.items.find((x) => x.id === p.item_id)
+    if (!it) throw new Error('الصنف مش موجود')
+    if (p.qty <= 0) throw new Error('الكمية لازم تكون أكبر من صفر')
+    const have = this.stockOf(p.item_id)
+    if (p.qty > have) throw new Error(`المتاح في المخزن ${have} ${it.unit} بس`)
+    const id = `mv-${uid()}`
+    this.s.moves.push({
+      id, item_id: p.item_id, qty: p.qty, direction: 'out',
+      donor_id: null, source_name: null, family_id: p.family_id ?? null,
+      note: p.note?.trim() || null, est_value: 0,
+      created_at: nowISO(), created_by: this.me().id,
+    })
+    this.save()
+    return id
+  }
+
+  async cancelStockMove(moveId: string, reason: string) {
+    if (!hasRole(this.me(), 'admin', 'treasurer')) throw new Error('إلغاء حركة المخزن للمدير أو أمين الصندوق')
+    if (!reason.trim()) throw new Error('اكتب سبب الإلغاء')
+    const m = this.s.moves.find((x) => x.id === moveId)
+    if (!m) throw new Error('الحركة مش موجودة')
+    if (m.direction === 'in') {
+      const after = this.stockOf(m.item_id) - m.qty
+      if (after < 0) throw new Error('الكمية دي اتصرفت خلاص — مينفعش تلغي استلامها')
+    }
+    this.s.moves = this.s.moves.filter((x) => x.id !== moveId)
+    this.save()
+  }
+
+  async resources(): Promise<ResourcesSummary> {
+    await delay()
+    const live = this.s.donations.filter((d) => !d.cancelled_reason)
+    const donated = live.reduce((t, d) => t + d.amount, 0)
+    const regular = live.filter((d) => this.s.allocations.some((a) => a.donation_id === d.id))
+      .reduce((t, d) => t + d.amount, 0)
+    const stockValue = this.s.items.reduce((t, i) => t + Math.max(0, this.stockOf(i.id!)) * i.est_value, 0)
+    const month = todayISO().slice(0, 7)
+    return {
+      cash_total: donated,
+      funds: [],
+      donated_total: donated,
+      spent_total: 0,
+      regular_total: regular,
+      one_off_total: donated - regular,
+      regular_donors: new Set(this.s.pledges.filter((p) => p.status === 'active').map((p) => p.donor_id)).size,
+      donors_total: this.s.donors.length,
+      items_count: this.s.items.length,
+      stock_value: stockValue,
+      in_this_month: this.s.moves.filter((m) => m.direction === 'in' && m.created_at.slice(0, 7) === month).length,
     }
   }
 

@@ -20,6 +20,7 @@ import SettingsPage from './pages/Settings'
 import Tasks from './pages/Tasks'
 import Trash from './pages/Trash'
 import Aid from './pages/Aid'
+import Store from './pages/Store'
 
 /**
  * [Q3] الشاشة نفسها بتتحجب، مش اللينك بس.
@@ -52,6 +53,7 @@ export default function App() {
           <Route path="/families/:id/edit" element={<Only when={can.createFamily}><FamilyForm /></Only>} />
           <Route path="/donors" element={<Only when={can.donors}><Donors /></Only>} />
           <Route path="/aid" element={<Only when={can.aid}><Aid /></Only>} />
+          <Route path="/store" element={<Only when={can.store}><Store /></Only>} />
           <Route path="/committee" element={<Only when={can.seeCommittee}><Committee /></Only>} />
           <Route path="/my-tasks" element={<MyTasks />} />
           <Route path="/tasks" element={<Only when={can.manageTasks}><Tasks /></Only>} />

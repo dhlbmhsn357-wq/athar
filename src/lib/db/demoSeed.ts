@@ -31,6 +31,8 @@ export interface DemoState {
   receiptSeq: number
   aidPlans: import('../types').AidPlan[]
   aidDues: import('../types').AidDue[]
+  items: import('../types').ItemInput[]
+  moves: import('../types').StockMove[]
   /** سلة المحذوفات: الصفوف نفسها محفوظة عشان الاسترجاع يرجّعها زي ما هي */
   trash: TrashEntry[]
   seq: number
@@ -312,10 +314,10 @@ export function buildDemoState(): DemoState {
   const settings: Settings = { quorum: { mode: 'count', normal: 3, urgent: 2 }, review_months: 6, org_name: 'جمعية البر والتقوى', approval_mode: 'committee' }
 
   return {
-    version: 6, session: null, passwords: Object.fromEntries(users.map((x) => [x.id, DEMO_PASSWORD])),
+    version: 7, session: null, passwords: Object.fromEntries(users.map((x) => [x.id, DEMO_PASSWORD])),
     areas, categories, users, settings, families, members, assessments,
     documents: [], history, requests, volunteers, tasks, batches: [], seq,
-    donors, pledges, dues, donations: [], allocations: [], receiptSeq: 0, aidPlans: [], aidDues: [], trash: [],
+    donors, pledges, dues, donations: [], allocations: [], receiptSeq: 0, aidPlans: [], aidDues: [], items: [], moves: [], trash: [],
   }
 }
 
@@ -328,7 +330,7 @@ export function buildEmptyState(): DemoState {
   return {
     ...full, users: [], passwords: {}, families: [], members: [], assessments: [], documents: [],
     history: [], requests: [], volunteers: [], tasks: [], batches: [], seq: 0,
-    donors: [], pledges: [], dues: [], donations: [], allocations: [], receiptSeq: 0, aidPlans: [], aidDues: [], trash: [],
+    donors: [], pledges: [], dues: [], donations: [], allocations: [], receiptSeq: 0, aidPlans: [], aidDues: [], items: [], moves: [], trash: [],
   }
 }
 

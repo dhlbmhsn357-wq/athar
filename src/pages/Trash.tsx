@@ -9,6 +9,7 @@ import type { DeletableEntity, DeletedRecord } from '../lib/types'
 const KIND: Record<DeletableEntity, string> = {
   family: 'حالة', donor: 'متبرع', member: 'عضو', volunteer: 'متطوع',
   task: 'مهمة', assessment: 'بحث ميداني', area: 'منطقة', document: 'مستند', category: 'تصنيف',
+  aid_plan: 'خطة مساعدة', item: 'صنف',
 }
 
 /**

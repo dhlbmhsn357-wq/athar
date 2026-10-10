@@ -9,6 +9,7 @@ import type {
   Donation, Donor, DonorInput, DonorRow, MonthReport, MonthSummary, Pledge, PledgeDue, Receipt,
   DeletableEntity, DeletedRecord,
   AidDue, AidPlan, AidPlanInput, AidRow, AidSummary, AidType,
+  ItemInput, ResourcesSummary, StockMove, StoreItem,
 } from '../types'
 import { normalizeUsername, passwordError, usernameError, usernameToEmail } from '../accounts'
 import type { Repo } from './repo'
@@ -589,6 +590,46 @@ export class SupabaseRepo implements Repo {
   }
   async aidSummary(period: string) {
     return check(await this.sb.rpc('aid_month_summary', { p_period: period })) as AidSummary
+  }
+
+  // ---------- المخزن والموارد ----------
+  async listStock() {
+    const rows = check(await this.sb.rpc('stock_levels')) as StoreItem[]
+    return rows.map((r) => ({
+      ...r,
+      est_value: Number(r.est_value), qty: Number(r.qty),
+      in_qty: Number(r.in_qty), out_qty: Number(r.out_qty),
+    }))
+  }
+  async itemMoves(itemId: string) {
+    const rows = check(await this.sb.from('stock_moves')
+      .select('id,item_id,qty,direction,donor_id,source_name,family_id,note,est_value,created_at,created_by')
+      .eq('item_id', itemId).is('deleted_at', null)
+      .order('created_at', { ascending: false }).limit(50)) as StockMove[]
+    return rows.map((m) => ({ ...m, qty: Number(m.qty), est_value: Number(m.est_value) }))
+  }
+  async saveItem(i: ItemInput) {
+    return check(await this.sb.rpc('save_item', {
+      p_name: i.name, p_unit: i.unit, p_category: i.category ?? null,
+      p_est_value: i.est_value, p_note: i.note ?? null, p_id: i.id ?? null,
+    })) as string
+  }
+  async stockIn(p: { item_id: string; qty: number; donor_id?: string | null; source?: string | null; note?: string | null; value?: number | null }) {
+    return check(await this.sb.rpc('stock_in', {
+      p_item: p.item_id, p_qty: p.qty, p_donor: p.donor_id ?? null,
+      p_source: p.source ?? null, p_note: p.note ?? null, p_value: p.value ?? null,
+    })) as string
+  }
+  async stockOut(p: { item_id: string; qty: number; family_id?: string | null; note?: string | null }) {
+    return check(await this.sb.rpc('stock_out', {
+      p_item: p.item_id, p_qty: p.qty, p_family: p.family_id ?? null, p_note: p.note ?? null,
+    })) as string
+  }
+  async cancelStockMove(moveId: string, reason: string) {
+    check(await this.sb.rpc('cancel_stock_move', { p_move: moveId, p_reason: reason }))
+  }
+  async resources() {
+    return check(await this.sb.rpc('resources_summary')) as ResourcesSummary
   }
 
   async monthReport(period: string) {
