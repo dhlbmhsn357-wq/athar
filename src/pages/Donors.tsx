@@ -80,6 +80,7 @@ export default function Donors() {
   return (
     <div>
       <PageHeader
+        tour="page-donors"
         title="المتبرعين والتحصيل"
         sub={`تحصيل شهر ${periodLabel(period)}`}
         actions={canEdit && <Button kind="primary" onClick={() => setAdding(true)}><UserPlus className="h-4 w-4" /> إضافة متبرع</Button>}

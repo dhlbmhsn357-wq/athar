@@ -1,7 +1,7 @@
 import clsx from 'clsx'
 import {
   CheckCircle2, ClipboardCheck, FileSpreadsheet, FileText, Gavel, HandCoins, Home, LayoutGrid, ListTodo, LogOut, Settings, UserCog, Users,
-  HandHeart, Package, Trash2, XCircle, type LucideIcon,
+  Compass, HandHeart, Package, Trash2, XCircle, type LucideIcon,
 } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
 import { NavLink, useLocation, useNavigate } from 'react-router-dom'
@@ -9,8 +9,10 @@ import { repo } from '../lib/db'
 import { ROLE_LABEL } from '../lib/labels'
 import { can, hasRole } from '../lib/permissions'
 import { useApp } from '../lib/store'
+import { useTour } from '../lib/tour'
 import type { AppUser } from '../lib/types'
 import Logo from './Logo'
+import Tour from './Tour'
 import { Avatar, Modal } from './ui'
 
 interface NavItem { to: string; label: string; icon: LucideIcon; show: (u: AppUser) => boolean; mobile?: boolean; badge?: 'votes' | 'tasks' }
@@ -40,6 +42,7 @@ export default function AppShell({ children }: { children: ReactNode }) {
   const nav = useNavigate()
   const [badges, setBadges] = useState({ votes: 0, tasks: 0 })
   const [more, setMore] = useState(false)
+  const startTour = useTour((s) => s.start)
 
   // [Q6] dashboard_stats استعلام تقيل — كان بيتنادى مع كل تنقل. نصف دقيقة كفاية للبادج.
   useEffect(() => {
@@ -61,7 +64,7 @@ export default function AppShell({ children }: { children: ReactNode }) {
       {/* الشريط الجانبي */}
       <aside className="pattern sticky top-0 hidden h-screen w-[264px] shrink-0 flex-col bg-brand-deep text-white md:flex">
         <div className="px-6 pb-7 pt-7"><Logo light sub /></div>
-        <nav className="flex-1 space-y-1 overflow-y-auto px-3">
+        <nav className="flex-1 space-y-1 overflow-y-auto px-3" data-tour="nav-side">
           {items.map((n) => (
             <NavLink
               key={n.to} to={n.to} end={n.to === '/'}
@@ -95,6 +98,9 @@ export default function AppShell({ children }: { children: ReactNode }) {
           <button onClick={logout} className="mt-3 flex w-full items-center justify-center gap-2 rounded-[10px] border border-white/10 py-2 text-[13px] text-white/70 transition-colors hover:bg-white/[.06] hover:text-white">
             <LogOut className="h-4 w-4" /> تسجيل الخروج
           </button>
+          <button onClick={startTour} className="mt-1.5 flex w-full items-center justify-center gap-1.5 py-1 text-[12px] text-white/45 transition-colors hover:text-white">
+            <Compass className="h-3.5 w-3.5" /> الجولة التعريفية
+          </button>
         </div>
       </aside>
 
@@ -118,7 +124,7 @@ export default function AppShell({ children }: { children: ReactNode }) {
       </div>
 
       {/* شريط الموبايل السفلي */}
-      <nav className="fixed inset-x-3 bottom-3 z-20 flex rounded-[20px] border border-line/80 bg-white/90 p-1.5 pb-[max(.375rem,env(safe-area-inset-bottom))] shadow-lift backdrop-blur-xl md:hidden">
+      <nav data-tour="nav-mobile" className="fixed inset-x-3 bottom-3 z-20 flex rounded-[20px] border border-line/80 bg-white/90 p-1.5 pb-[max(.375rem,env(safe-area-inset-bottom))] shadow-lift backdrop-blur-xl md:hidden">
         {mobileItems.map((n) => (
           <NavLink key={n.to} to={n.to} end={n.to === '/'} className="relative flex flex-1 flex-col items-center gap-0.5 py-1 text-[11px]">
             {({ isActive }) => (
@@ -149,10 +155,15 @@ export default function AppShell({ children }: { children: ReactNode }) {
             </NavLink>
           ))}
         </div>
-        <button onClick={logout} className="mt-4 flex w-full items-center justify-center gap-2 rounded-lg border border-line py-3 text-sm text-bad hover:bg-bad-tint">
+        <button onClick={() => { setMore(false); startTour() }} className="mt-4 flex w-full items-center justify-center gap-2 rounded-lg border border-line py-3 text-sm text-ink-soft hover:bg-mist">
+          <Compass className="h-4 w-4" /> الجولة التعريفية
+        </button>
+        <button onClick={logout} className="mt-2 flex w-full items-center justify-center gap-2 rounded-lg border border-line py-3 text-sm text-bad hover:bg-bad-tint">
           <LogOut className="h-4 w-4" /> تسجيل الخروج
         </button>
       </Modal>
+
+      <Tour />
 
       {toast && (
         <div role="status" className={clsx(

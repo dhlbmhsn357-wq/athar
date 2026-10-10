@@ -52,7 +52,7 @@ export default function Dashboard() {
       {fresh ? <Onboarding onLoaded={reload} /> : (
         <>
           {/* ملخص في كارت واحد */}
-          <section className="card grid grid-cols-2 overflow-hidden md:grid-cols-4">
+          <section className="card grid grid-cols-2 overflow-hidden md:grid-cols-4" data-tour="dash-summary">
             {[
               { label: 'حالة مسجّلة', value: d.families_total, to: '/families' },
               { label: 'حالة معتمدة', value: d.by_status.approved, to: '/families?status=approved' },
@@ -74,7 +74,7 @@ export default function Dashboard() {
           </section>
 
           <div className="mt-6 grid items-start gap-6 lg:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)]">
-            <Panel title="محتاج تدخلك" pad={false}>
+            <Panel title="محتاج تدخلك" pad={false} tour="dash-todo">
               {todo.length === 0 ? (
                 <p className="px-5 py-10 text-center text-sm text-ink-soft">مفيش حاجة مستنياك دلوقتي.</p>
               ) : (
@@ -93,7 +93,7 @@ export default function Dashboard() {
               )}
             </Panel>
 
-            <Panel title="مسار الحالات">
+            <Panel title="مسار الحالات" tour="dash-flow">
               <div className="flex h-3 gap-0.5 overflow-hidden rounded-full" aria-hidden>
                 {STATUS_ORDER.filter((s) => d.by_status[s]).map((s) => (
                   <span key={s} style={{ width: `${(d.by_status[s] / total) * 100}%`, background: STATUS_COLOR[s] }} />

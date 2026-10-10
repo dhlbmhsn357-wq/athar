@@ -16,7 +16,7 @@ export default function MyTasks() {
   const { data, loading, error, reload } = useAsync(() => repo.listTasks({ assignee_id: user.id, status: tab }), [tab, user.id])
   return (
     <div className="mx-auto max-w-3xl">
-      <PageHeader title="مهامي" />
+      <PageHeader tour="page-my-tasks" title="مهامي" />
       <Tabs value={tab} onChange={setTab} tabs={[{ id: 'open', label: 'مفتوحة' }, { id: 'done', label: 'خلصت' }]} />
       {error && <ErrorBox text={error} retry={reload} />}
       {loading && !data && <Loading />}

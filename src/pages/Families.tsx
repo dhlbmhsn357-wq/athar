@@ -46,6 +46,7 @@ export default function Families() {
   return (
     <div>
       <PageHeader
+        tour="page-families"
         title="الحالات"
         sub={data ? `${data.total.toLocaleString('ar-EG')} حالة${filtered ? ' مطابقة للبحث' : ''}` : ' '}
         actions={can.createFamily(user) && (

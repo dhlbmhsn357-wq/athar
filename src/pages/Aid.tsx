@@ -51,6 +51,7 @@ export default function Aid() {
   return (
     <div>
       <PageHeader
+        tour="page-aid"
         title="المساعدات"
         sub={`مساعدات شهر ${periodLabel(period)}`}
         actions={canPlan && (

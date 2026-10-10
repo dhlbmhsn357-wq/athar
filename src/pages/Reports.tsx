@@ -19,6 +19,7 @@ export default function Reports() {
   return (
     <div>
       <PageHeader
+        tour="page-reports"
         title="التقارير"
         sub={family ? 'تقرير حالة' : `تقرير شهر ${periodLabel(period)}`}
         actions={

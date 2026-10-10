@@ -21,7 +21,7 @@ export default function Committee() {
 
   return (
     <div className="mx-auto max-w-3xl">
-      <PageHeader title="اللجنة" sub={<>{size.data !== null && <>{size.data.toLocaleString('ar-EG')} عضو · </>}{rule}</>} />
+      <PageHeader tour="page-committee" title="اللجنة" sub={<>{size.data !== null && <>{size.data.toLocaleString('ar-EG')} عضو · </>}{rule}</>} />
       <Tabs value={tab} onChange={setTab} tabs={[{ id: 'open', label: 'مستني تصويت' }, { id: 'closed', label: 'اتقرر' }]} />
       {tab === 'open' && can.vote(user) && (
         <div className="mb-4"><Check checked={onlyMine} onChange={setOnlyMine}>اللي لسه ما صوّتّش عليها بس</Check></div>

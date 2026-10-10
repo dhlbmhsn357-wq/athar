@@ -34,6 +34,7 @@ export default function Trash() {
   return (
     <div>
       <PageHeader
+        tour="page-trash"
         title="سلة المحذوفات"
         sub={data?.length ? `${data.length.toLocaleString('ar-EG')} سجل متحذوف ينفع يرجع` : 'كل حاجة اتحذفت ينفع ترجع من هنا'}
       />

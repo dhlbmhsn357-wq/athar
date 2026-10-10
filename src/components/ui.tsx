@@ -1,13 +1,13 @@
 import clsx from 'clsx'
 import { Check as CheckIcon, Loader2, X } from 'lucide-react'
-import { useEffect, useRef, type ButtonHTMLAttributes, type ReactNode } from 'react'
+import { useEffect, useRef, type ComponentProps, type ReactNode } from 'react'
 import { STATUS_LABEL } from '../lib/labels'
 import type { FamilyStatus } from '../lib/types'
 
 // ---------- Button ----------
 type BtnKind = 'primary' | 'secondary' | 'ghost' | 'danger' | 'ok' | 'gold'
 export function Button({ kind = 'secondary', busy, size = 'md', className, children, ...p }:
-  ButtonHTMLAttributes<HTMLButtonElement> & { kind?: BtnKind; busy?: boolean; size?: 'sm' | 'md' | 'lg' }) {
+  ComponentProps<'button'> & { kind?: BtnKind; busy?: boolean; size?: 'sm' | 'md' | 'lg' }) {
   return (
     <button
       {...p}
@@ -113,9 +113,10 @@ export function Avatar({ name, size = 36, tone = 'brand' }: { name: string; size
 }
 
 // ---------- Layout ----------
-export function PageHeader({ title, sub, actions }: { title: string; sub?: ReactNode; actions?: ReactNode }) {
+/** tour: اسم الخطوة في الجولة التعريفية اللي بتركّز على الرأس ده */
+export function PageHeader({ title, sub, actions, tour }: { title: string; sub?: ReactNode; actions?: ReactNode; tour?: string }) {
   return (
-    <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
+    <div className="mb-6 flex flex-wrap items-end justify-between gap-4" data-tour={tour}>
       <div className="min-w-0">
         <h1 className="h-page">{title}</h1>
         {sub && <p className="mt-1.5 text-sm text-ink-soft">{sub}</p>}
@@ -125,10 +126,10 @@ export function PageHeader({ title, sub, actions }: { title: string; sub?: React
   )
 }
 
-export function Panel({ title, actions, children, className, pad = true }:
-  { title?: ReactNode; actions?: ReactNode; children: ReactNode; className?: string; pad?: boolean }) {
+export function Panel({ title, actions, children, className, pad = true, tour }:
+  { title?: ReactNode; actions?: ReactNode; children: ReactNode; className?: string; pad?: boolean; tour?: string }) {
   return (
-    <section className={clsx('card', className)}>
+    <section className={clsx('card', className)} data-tour={tour}>
       {(title || actions) && (
         <div className="flex min-h-[56px] items-center justify-between gap-2 border-b border-line px-5 py-3">
           <h2 className="text-[15px] font-semibold text-ink">{title}</h2>

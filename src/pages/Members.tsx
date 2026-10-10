@@ -61,6 +61,7 @@ export default function Members() {
   return (
     <div>
       <PageHeader
+        tour="page-members"
         title="الأعضاء"
         sub={`${active.toLocaleString('ar-EG')} عضو نشط${users.length > active ? ` · ${(users.length - active).toLocaleString('ar-EG')} موقوف` : ''}`}
         actions={<Button kind="primary" onClick={() => setAdding(true)}><UserPlus className="h-4 w-4" /> إضافة عضو</Button>}

@@ -12,7 +12,7 @@ import { fileSize } from '../lib/image'
 export default function SettingsPage() {
   return (
     <div className="mx-auto max-w-4xl space-y-6">
-      <PageHeader title="الإعدادات" />
+      <PageHeader tour="page-settings" title="الإعدادات" />
       <QuorumPanel />
       <StoragePanel />
       <CategoriesPanel />

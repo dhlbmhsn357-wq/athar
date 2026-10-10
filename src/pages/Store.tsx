@@ -28,7 +28,7 @@ export default function Store() {
 
   return (
     <div>
-      <PageHeader title="المخزن والموارد" sub="اللي عندنا دلوقتي: عيني وفلوس" />
+      <PageHeader tour="page-store" title="المخزن والموارد" sub="اللي عندنا دلوقتي: عيني وفلوس" />
       <Tabs<Tab> value={tab} onChange={setTab}
         tabs={[{ id: 'stock', label: 'المخزن' }, ...(canSeeMoney ? [{ id: 'money' as Tab, label: 'الموارد' }] : [])]} />
       {tab === 'stock' ? <StockTab canEdit={canEdit} /> : <MoneyTab />}

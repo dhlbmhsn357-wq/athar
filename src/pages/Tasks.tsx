@@ -31,7 +31,7 @@ export default function Tasks() {
 
   return (
     <div>
-      <PageHeader title="كل المهام" actions={<Button kind="primary" onClick={() => setOpen(true)}><Plus className="h-4 w-4" /> إسناد مهمة</Button>} />
+      <PageHeader tour="page-tasks" title="كل المهام" actions={<Button kind="primary" onClick={() => setOpen(true)}><Plus className="h-4 w-4" /> إسناد مهمة</Button>} />
       <div className="grid gap-6 lg:grid-cols-[1fr_18rem]">
         <div>
           <div className="mb-4 flex flex-wrap gap-2">
