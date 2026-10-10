@@ -8,7 +8,7 @@ import type {
   Volunteer, VoteChoice,
   Donation, Donor, DonorInput, DonorRow, MonthReport, MonthSummary, Pledge, PledgeDue, Receipt,
   DeletableEntity, DeletedRecord,
-  AidDue, AidPlan, AidPlanInput, AidRow, AidSummary,
+  AidDue, AidPlan, AidPlanInput, AidRow, AidSummary, AidType,
 } from '../types'
 import { normalizeUsername, passwordError, usernameError, usernameToEmail } from '../accounts'
 import type { Repo } from './repo'
@@ -512,7 +512,7 @@ export class SupabaseRepo implements Repo {
   // ---------- المساعدات الشهرية ----------
   async listAid(period: string, q?: string): Promise<AidRow[]> {
     const dues = check(await this.sb.from('aid_dues')
-      .select('id,plan_id,family_id,period,due_date,amount,status,delivered_at,delivered_by,note')
+      .select('id,plan_id,family_id,period,due_date,amount,paid_amount,status,delivered_at,delivered_by,note')
       .eq('period', period).is('deleted_at', null).order('due_date')) as AidDue[]
     if (!dues.length) return []
 
@@ -528,7 +528,7 @@ export class SupabaseRepo implements Repo {
     const needle = arNorm(q ?? '')
     return dues
       .map((due) => ({
-        due: { ...due, amount: Number(due.amount) },
+        due: { ...due, amount: Number(due.amount), paid_amount: Number(due.paid_amount) },
         plan: planBy.get(due.plan_id) as AidRow['plan'],
         family: famBy.get(due.family_id) as AidRow['family'],
       }))
@@ -543,15 +543,17 @@ export class SupabaseRepo implements Repo {
     const [plan, dues] = await Promise.all([
       this.sb.from('aid_plans')
         .select('id,family_id,aid_type,amount,due_day,fund_id,note,status,start_date,end_date')
-        .eq('family_id', familyId).is('deleted_at', null)
+        .eq('family_id', familyId).eq('frequency', 'monthly').is('deleted_at', null)
         .order('created_at', { ascending: false }).limit(1).maybeSingle(),
       this.sb.from('aid_dues')
-        .select('id,plan_id,family_id,period,due_date,amount,status,delivered_at,delivered_by,note')
+        .select('id,plan_id,family_id,period,due_date,amount,paid_amount,status,delivered_at,delivered_by,note')
         .eq('family_id', familyId).is('deleted_at', null).order('due_date', { ascending: false }),
     ])
     return {
       plan: plan.data ? { ...plan.data, amount: Number(plan.data.amount) } as AidPlan : null,
-      dues: ((dues.data ?? []) as AidDue[]).map((d) => ({ ...d, amount: Number(d.amount) })),
+      dues: ((dues.data ?? []) as AidDue[]).map((d) => ({
+        ...d, amount: Number(d.amount), paid_amount: Number(d.paid_amount),
+      })),
     }
   }
 
@@ -568,8 +570,19 @@ export class SupabaseRepo implements Repo {
   async generateAidDues(period: string) {
     return check(await this.sb.rpc('generate_aid_dues', { p_period: period })) as number
   }
-  async deliverAid(dueId: string, by: string | null, note: string) {
-    check(await this.sb.rpc('deliver_aid', { p_due: dueId, p_by: by, p_note: note || null }))
+  async deliverAid(dueId: string, by: string | null, note: string, amount?: number | null) {
+    check(await this.sb.rpc('deliver_aid', {
+      p_due: dueId, p_by: by, p_note: note || null, p_amount: amount ?? null,
+    }))
+  }
+  async cancelAidDelivery(dueId: string, reason: string) {
+    check(await this.sb.rpc('cancel_aid_delivery', { p_due: dueId, p_reason: reason }))
+  }
+  async addOneOffAid(p: { family_id: string; aid_type: AidType; amount: number; note?: string | null; on_date?: string }) {
+    return check(await this.sb.rpc('add_one_off_aid', {
+      p_family: p.family_id, p_type: p.aid_type, p_amount: p.amount,
+      p_fund: null, p_note: p.note ?? null, p_date: p.on_date ?? null,
+    })) as string
   }
   async failAid(dueId: string, note: string) {
     check(await this.sb.rpc('fail_aid', { p_due: dueId, p_note: note }))

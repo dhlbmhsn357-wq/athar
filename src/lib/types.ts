@@ -375,6 +375,8 @@ export interface AidDue {
   period: string
   due_date: string
   amount: number
+  /** اللي اتسلّم فعلًا — ممكن يكون جزء من المبلغ */
+  paid_amount: number
   status: DeliveryStatus
   delivered_at: string | null
   delivered_by: string | null
@@ -393,6 +395,8 @@ export interface AidSummary {
   due_total: number
   delivered: number
   delivered_total: number
+  /** اتسلّم جزء من المبلغ ولسه فيه باقي */
+  partial: number
   pending: number
   failed: number
   late: number

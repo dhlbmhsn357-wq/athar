@@ -7,7 +7,7 @@ import type {
   FamilyInput, FamilyStatus, ImportResult, ImportRow, Settings, Task, VoteChoice,
   DonorInput, DonorRow, MonthReport, MonthSummary, Receipt,
   DeletableEntity, DeletedRecord,
-  AidPlanInput, AidRow, AidSummary,
+  AidPlanInput, AidRow, AidSummary, AidType,
 } from '../types'
 import { normalizeUsername, passwordError, usernameError } from '../accounts'
 import type { MemberUpdate, NewMember } from '../types'
@@ -918,7 +918,7 @@ export class DemoRepo implements Repo {
   async familyAid(familyId: string) {
     await delay()
     return {
-      plan: this.s.aidPlans.find((p) => p.family_id === familyId) ?? null,
+      plan: this.s.aidPlans.find((p) => p.family_id === familyId && p.start_date !== p.end_date) ?? null,
       dues: this.s.aidDues.filter((d) => d.family_id === familyId)
         .sort((a, b) => b.due_date.localeCompare(a.due_date)),
     }
@@ -972,7 +972,7 @@ export class DemoRepo implements Repo {
   async generateAidDues(period: string) {
     if (!hasRole(this.me(), 'admin', 'treasurer')) throw new Error('توليد استحقاقات الشهر للمدير أو أمين الصندوق')
     let n = 0
-    for (const p of this.s.aidPlans.filter((x) => x.status === 'active')) {
+    for (const p of this.s.aidPlans.filter((x) => x.status === 'active' && x.start_date !== x.end_date)) {
       const fam = this.s.families.find((f) => f.id === p.family_id)
       if (!fam || fam.status !== 'approved') continue
       if (this.s.aidDues.some((d) => d.plan_id === p.id && d.period === period)) continue
@@ -980,7 +980,7 @@ export class DemoRepo implements Repo {
       if (p.start_date.slice(0, 7) > period) continue
       this.s.aidDues.push({
         id: `ad-${uid()}`, plan_id: p.id, family_id: p.family_id, period,
-        due_date: this.aidDay(period, p.due_day), amount: p.amount,
+        due_date: this.aidDay(period, p.due_day), amount: p.amount, paid_amount: 0,
         status: 'pending', delivered_at: null, delivered_by: null, note: null,
       })
       n++
@@ -989,21 +989,70 @@ export class DemoRepo implements Repo {
     return n
   }
 
-  async deliverAid(dueId: string, by: string | null, note: string) {
+  async deliverAid(dueId: string, by: string | null, note: string, amount?: number | null) {
     const me = this.me()
     if (!hasRole(me, 'admin', 'treasurer', 'distributor')) {
       throw new Error('تسجيل التسليم للمدير أو أمين الصندوق أو الموزّع')
     }
     const d = this.s.aidDues.find((x) => x.id === dueId)
     if (!d) throw new Error('الاستحقاق مش موجود')
-    if (d.status === 'delivered') throw new Error('اتسلّم بالفعل')
+    if (d.status === 'delivered') throw new Error('اتسلّم بالكامل بالفعل')
     const who = by ?? me.id
     if (who !== me.id && !hasRole(me, 'admin', 'treasurer')) throw new Error('تقدر تسجّل التسليم باسمك انت بس')
-    d.status = 'delivered'
+
+    // مساعدة عينية من غير مبلغ: بتتقفل على طول
+    if (d.amount === 0) {
+      d.status = 'delivered'
+    } else {
+      const rest = d.amount - d.paid_amount
+      const pay = amount ?? rest
+      if (pay <= 0) throw new Error('المبلغ لازم يكون أكبر من صفر')
+      if (pay > rest) throw new Error(`المبلغ أكبر من المتبقي (${rest})`)
+      d.paid_amount += pay
+      d.status = d.paid_amount >= d.amount ? 'delivered' : 'pending'
+    }
     d.delivered_at = nowISO()
     d.delivered_by = who
     d.note = note.trim() || null
     this.save()
+  }
+
+  async cancelAidDelivery(dueId: string, reason: string) {
+    if (!hasRole(this.me(), 'admin', 'treasurer')) throw new Error('إلغاء التسليم للمدير أو أمين الصندوق')
+    if (!reason.trim()) throw new Error('اكتب سبب الإلغاء')
+    const d = this.s.aidDues.find((x) => x.id === dueId)
+    if (!d) throw new Error('الاستحقاق مش موجود')
+    if (d.paid_amount === 0 && d.status !== 'delivered') throw new Error('مفيش تسليم مسجّل عشان يتلغي')
+    d.paid_amount = 0
+    d.status = 'pending'
+    d.delivered_at = null
+    d.delivered_by = null
+    d.note = `اتلغى التسليم: ${reason.trim()}`
+    this.save()
+  }
+
+  async addOneOffAid(p: { family_id: string; aid_type: AidType; amount: number; note?: string | null; on_date?: string }) {
+    if (!hasRole(this.me(), 'admin', 'treasurer')) throw new Error('صرف المساعدات للمدير أو أمين الصندوق')
+    const fam = this.s.families.find((x) => x.id === p.family_id)
+    if (!fam) throw new Error('الحالة مش موجودة')
+    if (fam.status !== 'approved') throw new Error('الحالة لازم تكون معتمدة الأول')
+    if (p.amount < 0) throw new Error('المبلغ مايصحّش يكون بالسالب')
+
+    const on = p.on_date ?? todayISO()
+    const planId = `ap-${uid()}`
+    this.s.aidPlans.push({
+      id: planId, family_id: p.family_id, aid_type: p.aid_type, amount: p.amount,
+      due_day: Number(on.slice(8, 10)), fund_id: null, note: p.note ?? null,
+      status: 'active', start_date: on, end_date: on,
+    })
+    const dueId = `ad-${uid()}`
+    this.s.aidDues.push({
+      id: dueId, plan_id: planId, family_id: p.family_id, period: on.slice(0, 7),
+      due_date: on, amount: p.amount, paid_amount: 0,
+      status: 'pending', delivered_at: null, delivered_by: null, note: null,
+    })
+    this.save()
+    return dueId
   }
 
   async failAid(dueId: string, note: string) {
@@ -1028,7 +1077,8 @@ export class DemoRepo implements Repo {
       families: rows.length,
       due_total: sum(rows),
       delivered: rows.filter((d) => d.status === 'delivered').length,
-      delivered_total: sum(rows.filter((d) => d.status === 'delivered')),
+      delivered_total: rows.reduce((t, d) => t + d.paid_amount, 0),
+      partial: rows.filter((d) => d.status === 'pending' && d.paid_amount > 0).length,
       pending: rows.filter((d) => d.status === 'pending').length,
       failed: rows.filter((d) => d.status === 'failed').length,
       late: rows.filter((d) => d.status === 'pending' && d.due_date < today).length,

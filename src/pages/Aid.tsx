@@ -17,6 +17,7 @@ import type { AidRow } from '../lib/types'
 function dueState(r: AidRow, today: string) {
   if (r.due.status === 'delivered') return { label: 'اتسلّمت', tone: 'ok' as const }
   if (r.due.status === 'failed') return { label: 'ماتسلّمتش', tone: 'bad' as const }
+  if (r.due.paid_amount > 0) return { label: `اتسلّم ${money(r.due.paid_amount)} وباقي ${money(r.due.amount - r.due.paid_amount)}`, tone: 'gold' as const }
   if (r.due.due_date < today) return { label: 'متأخرة', tone: 'bad' as const }
   return { label: `موعدها ${date(r.due.due_date)}`, tone: 'neutral' as const }
 }
@@ -27,6 +28,7 @@ export default function Aid() {
   const [q, setQ] = useState('')
   const [delivering, setDelivering] = useState<AidRow | null>(null)
   const [failing, setFailing] = useState<AidRow | null>(null)
+  const [cancelling, setCancelling] = useState<AidRow | null>(null)
   const { busy, act } = useAction()
   const [today] = useState(() => new Date().toISOString().slice(0, 10))
 
@@ -63,7 +65,7 @@ export default function Aid() {
             {[
               { label: 'المستحق', value: money(s.due_total), tone: 'text-ink' },
               { label: 'اللي اتسلّم', value: money(s.delivered_total), tone: 'text-ok' },
-              { label: 'لسه ماتسلّمش', value: `${s.pending.toLocaleString('ar-EG')} أسرة`, tone: 'text-gold-ink' },
+              { label: s.partial ? `لسه ماتسلّمش (منهم ${s.partial.toLocaleString('ar-EG')} جزئي)` : 'لسه ماتسلّمش', value: `${s.pending.toLocaleString('ar-EG')} أسرة`, tone: 'text-gold-ink' },
               { label: 'متأخرة عن ميعادها', value: `${s.late.toLocaleString('ar-EG')} أسرة`, tone: s.late ? 'text-bad' : 'text-ink-faint' },
             ].map((t) => (
               <div key={t.label} className="px-5 py-4">
@@ -136,18 +138,21 @@ export default function Aid() {
                     : r.due.note || ''}
                 </div>
 
-                {canDeliver && r.due.status !== 'delivered' && (
-                  <div className="flex flex-wrap gap-1">
+                <div className="flex flex-wrap gap-1">
+                  {canDeliver && r.due.status !== 'delivered' && (
                     <Button kind="primary" size="sm" onClick={() => setDelivering(r)}>
-                      <CheckCircle2 className="h-4 w-4" /> سجّل تسليم
+                      <CheckCircle2 className="h-4 w-4" /> {r.due.paid_amount > 0 ? 'سجّل الباقي' : 'سجّل تسليم'}
                     </Button>
-                    {r.due.status === 'pending' && (
-                      <Button kind="ghost" size="sm" onClick={() => setFailing(r)}>
-                        <XCircle className="h-4 w-4" /> ماتسلّمتش
-                      </Button>
-                    )}
-                  </div>
-                )}
+                  )}
+                  {canDeliver && r.due.status === 'pending' && r.due.paid_amount === 0 && (
+                    <Button kind="ghost" size="sm" onClick={() => setFailing(r)}>
+                      <XCircle className="h-4 w-4" /> ماتسلّمتش
+                    </Button>
+                  )}
+                  {canPlan && (r.due.status === 'delivered' || r.due.paid_amount > 0) && (
+                    <Button kind="ghost" size="sm" onClick={() => setCancelling(r)}>إلغاء التسليم</Button>
+                  )}
+                </div>
               </li>
             )
           })}
@@ -156,6 +161,7 @@ export default function Aid() {
 
       {delivering && <DeliverModal row={delivering} onClose={() => setDelivering(null)} onDone={reload} />}
       {failing && <FailModal row={failing} onClose={() => setFailing(null)} onDone={reload} />}
+      {cancelling && <CancelModal row={cancelling} onClose={() => setCancelling(null)} onDone={reload} />}
     </div>
   )
 }
@@ -167,12 +173,15 @@ function DeliverModal({ row, onClose, onDone }: { row: AidRow; onClose: () => vo
   const { busy, act } = useAction()
   const [by, setBy] = useState(me.id)
   const [note, setNote] = useState('')
+  const rest = row.due.amount - row.due.paid_amount
+  // الافتراضي إنه سلّم الباقي كله، وينفع يقلّله لو سلّم جزء
+  const [amount, setAmount] = useState(rest)
   const canPickOther = hasRole(me, 'admin', 'treasurer')
   // الموزّعين والمشرفين هم اللي بيسلّموا عادة
   const team = users.filter((u) => u.is_active && hasRole(u, 'admin', 'treasurer', 'distributor', 'supervisor'))
 
   const save = () => act(async () => {
-    await repo.deliverAid(row.due.id, by, note.trim())
+    await repo.deliverAid(row.due.id, by, note.trim(), row.due.amount === 0 ? null : amount)
     onClose(); onDone()
   }, 'اتسجّل التسليم')
 
@@ -183,9 +192,23 @@ function DeliverModal({ row, onClose, onDone }: { row: AidRow; onClose: () => vo
       <div className="space-y-4 text-sm">
         <div className="rounded-lg border border-line bg-paper px-4 py-3">
           <div className="flex justify-between"><span className="text-ink-soft">نوع المساعدة</span><span>{AID_TYPE_LABEL[row.plan.aid_type]}</span></div>
-          <div className="mt-1 flex justify-between"><span className="text-ink-soft">المبلغ</span><span className="num font-semibold">{money(row.due.amount)}</span></div>
+          <div className="mt-1 flex justify-between"><span className="text-ink-soft">المستحق</span><span className="num font-semibold">{money(row.due.amount)}</span></div>
+          {row.due.paid_amount > 0 && (
+            <div className="mt-1 flex justify-between"><span className="text-ink-soft">اتسلّم قبل كده</span><span className="num">{money(row.due.paid_amount)}</span></div>
+          )}
           <div className="mt-1 flex justify-between"><span className="text-ink-soft">موعد الاستحقاق</span><span>{date(row.due.due_date)}</span></div>
         </div>
+
+        {row.due.amount > 0 && (
+          <Field label="المبلغ اللي اتسلّم دلوقتي (ج.م)"
+            hint={amount < rest ? `هيفضل باقي ${money(rest - amount)} ينفع تسجّله بعدين` : `الباقي كله ${money(rest)}`}>
+            <div className="flex gap-2">
+              <input className="field num" inputMode="numeric" value={amount || ''}
+                onChange={(e) => setAmount(Math.min(rest, Number(e.target.value.replace(/\D/g, '')) || 0))} />
+              {amount !== rest && <Button type="button" onClick={() => setAmount(rest)}>الباقي كله</Button>}
+            </div>
+          </Field>
+        )}
 
         <Field label="مين سلّم؟" hint={canPickOther ? 'اختار اللي سلّم فعلًا' : 'بتتسجّل باسمك'}>
           <select className="field" value={by} disabled={!canPickOther} onChange={(e) => setBy(e.target.value)}>
@@ -224,12 +247,39 @@ function FailModal({ row, onClose, onDone }: { row: AidRow; onClose: () => void;
   )
 }
 
+// ---------- إلغاء تسليم ----------
+function CancelModal({ row, onClose, onDone }: { row: AidRow; onClose: () => void; onDone: () => void }) {
+  const { busy, act } = useAction()
+  const [note, setNote] = useState('')
+  const save = () => act(async () => {
+    if (!note.trim()) throw new Error('اكتب سبب الإلغاء')
+    await repo.cancelAidDelivery(row.due.id, note.trim())
+    onClose(); onDone()
+  }, 'اتلغى التسليم ورجع المبلغ للصندوق')
+  return (
+    <Modal open onClose={onClose} title="إلغاء التسليم" sub={row.family.head_name}
+      footer={<><Button kind="danger" busy={busy} onClick={save}>إلغاء التسليم</Button>
+        <Button kind="ghost" onClick={onClose}>رجوع</Button></>}>
+      <div className="space-y-3 text-sm">
+        <p>
+          المبلغ ({money(row.due.paid_amount)}) هيرجع لرصيد الصندوق، والاستحقاق هيفتح تاني.
+          سطر الصرف مش بيتمسح — بيتسجّل إنه اتلغى بالسبب.
+        </p>
+        <Field label="سبب الإلغاء" hint="مثلًا: اتسجّل على الأسرة الغلط، أو المبلغ مظبوطش">
+          <input className="field" autoFocus value={note} onChange={(e) => setNote(e.target.value)} />
+        </Field>
+      </div>
+    </Modal>
+  )
+}
+
 /** تبويب المساعدات جوه ملف الحالة */
 export function FamilyAid({ familyId, status }: { familyId: string; status: string }) {
   const user = useApp((s) => s.user)!
   const { data, loading, error, reload } = useAsync(() => repo.familyAid(familyId), [familyId])
   const [editing, setEditing] = useState(false)
   const [stopping, setStopping] = useState(false)
+  const [oneOff, setOneOff] = useState(false)
   const canPlan = hasRole(user, 'admin', 'treasurer')
 
   if (loading && !data) return <Loading rows={3} />
@@ -240,7 +290,10 @@ export function FamilyAid({ familyId, status }: { familyId: string; status: stri
 
   return (
     <div className="grid gap-5 lg:grid-cols-3">
-      <Panel className="lg:col-span-2" pad={false} title="سجل التسليم">
+      <Panel className="lg:col-span-2" pad={false} title="سجل التسليم"
+        actions={canPlan && status === 'approved' && (
+          <Button kind="ghost" size="sm" onClick={() => setOneOff(true)}>+ مساعدة لمرة واحدة</Button>
+        )}>
         {!data?.dues.length ? (
           <Empty title="لسه مفيش تسليمات">
             المساعدة بتظهر هنا شهر بشهر بعد ما تتولّد استحقاقات الشهر من شاشة المساعدات.
@@ -259,8 +312,11 @@ export function FamilyAid({ familyId, status }: { familyId: string; status: stri
                 </div>
                 <div className="flex shrink-0 items-center gap-3">
                   <span className="num font-semibold">{money(d.amount)}</span>
-                  <Chip tone={d.status === 'delivered' ? 'ok' : d.status === 'failed' ? 'bad' : 'neutral'}>
-                    {d.status === 'delivered' ? 'اتسلّمت' : d.status === 'failed' ? 'ماتسلّمتش' : 'لسه'}
+                  <Chip tone={d.status === 'delivered' ? 'ok' : d.status === 'failed' ? 'bad' : d.paid_amount > 0 ? 'gold' : 'neutral'}>
+                    {d.status === 'delivered' ? 'اتسلّمت'
+                      : d.status === 'failed' ? 'ماتسلّمتش'
+                      : d.paid_amount > 0 ? `اتسلّم ${money(d.paid_amount)}`
+                      : 'لسه'}
                   </Chip>
                 </div>
               </li>
@@ -317,6 +373,7 @@ export function FamilyAid({ familyId, status }: { familyId: string; status: stri
       {stopping && plan && (
         <StopModal planId={plan.id} onClose={() => setStopping(false)} onDone={reload} />
       )}
+      {oneOff && <OneOffModal familyId={familyId} onClose={() => setOneOff(false)} onDone={reload} />}
     </div>
   )
 }
@@ -382,6 +439,61 @@ function PlanModal({ familyId, plan, onClose, onDone }: {
       <p className="mt-3 text-xs text-ink-faint">
         هيتولّد استحقاق كل شهر يوم {f.due_day.toLocaleString('ar-EG')} ابتداءً من {periodLabel(f.start_period)}،
         وبيظهر في شاشة المساعدات عشان يتسلّم ويتسجّل مين سلّمه.
+      </p>
+    </Modal>
+  )
+}
+
+/**
+ * مساعدة لمرة واحدة: مش كل حالة ليها استحقاق شهري — ساعات الجمعية
+ * بتصرف لحالة مرة وخلاص (علاج، إيجار متأخر، كرتونة).
+ */
+function OneOffModal({ familyId, onClose, onDone }: { familyId: string; onClose: () => void; onDone: () => void }) {
+  const { busy, act } = useAction()
+  const [f, setF] = useState(() => ({
+    aid_type: 'cash' as keyof typeof AID_TYPE_LABEL,
+    amount: 0,
+    on_date: new Date().toISOString().slice(0, 10),
+    note: '',
+  }))
+  const up = (p: Partial<typeof f>) => setF((x) => ({ ...x, ...p }))
+
+  const save = () => act(async () => {
+    await repo.addOneOffAid({
+      family_id: familyId, aid_type: f.aid_type, amount: f.amount,
+      note: f.note.trim() || null, on_date: f.on_date,
+    })
+    onClose(); onDone()
+  }, 'اتسجّلت المساعدة — سجّل تسليمها من سجل التسليم')
+
+  return (
+    <Modal open onClose={onClose} title="مساعدة لمرة واحدة"
+      footer={<><Button kind="primary" busy={busy} onClick={save}>تسجيل</Button>
+        <Button kind="ghost" onClick={onClose}>إلغاء</Button></>}>
+      <div className="grid gap-4 md:grid-cols-3">
+        <Field label="نوع المساعدة">
+          <select className="field" value={f.aid_type}
+            onChange={(e) => up({ aid_type: e.target.value as typeof f.aid_type })}>
+            {Object.entries(AID_TYPE_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+          </select>
+        </Field>
+        <Field label="المبلغ (ج.م)" hint="سيبه صفر لو عينية">
+          <input className="field num" inputMode="numeric" value={f.amount || ''}
+            onChange={(e) => up({ amount: Number(e.target.value.replace(/\D/g, '')) || 0 })} />
+        </Field>
+        <Field label="التاريخ">
+          <input type="date" className="field num" value={f.on_date}
+            onChange={(e) => up({ on_date: e.target.value })} />
+        </Field>
+        <div className="md:col-span-3">
+          <Field label="السبب أو التفاصيل" hint="مثلًا: عملية جراحية، إيجار متأخر، كرتونة رمضان">
+            <input className="field" value={f.note} onChange={(e) => up({ note: e.target.value })} />
+          </Field>
+        </div>
+      </div>
+      <p className="mt-3 text-xs text-ink-faint">
+        دي مساعدة مرة واحدة — مش هتتكرر كل شهر، وهتظهر في سجل التسليم وفي كشف المساعدات
+        عشان تسجّل تسليمها زي أي مساعدة.
       </p>
     </Modal>
   )

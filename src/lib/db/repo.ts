@@ -3,7 +3,7 @@ import type {
   FamilyFilter, FamilyFull, FamilyInput, FamilyMember, ImportBatch, ImportResult, ImportRow, MemberUpdate, NewMember,
   Settings, Task, TaskStatus, Volunteer, VoteChoice,
   Donation, DonorInput, DonorRow, MonthReport, MonthSummary, PayMethod, Receipt,
-  AidDue, AidPlan, AidPlanInput, AidRow, AidSummary,
+  AidDue, AidPlan, AidPlanInput, AidRow, AidSummary, AidType,
   DeletableEntity, DeletedRecord,
 } from '../types'
 
@@ -108,8 +108,12 @@ export interface Repo {
   stopAidPlan(id: string, note: string): Promise<void>
   /** يولّد استحقاقات الشهر — تتنادى أكتر من مرة من غير تكرار */
   generateAidDues(period: string): Promise<number>
-  /** تسجيل التسليم: مين سلّم وإمتى */
-  deliverAid(dueId: string, by: string | null, note: string): Promise<void>
+  /** تسجيل التسليم: مين سلّم وإمتى وكام (ناقص = الباقي كله) */
+  deliverAid(dueId: string, by: string | null, note: string, amount?: number | null): Promise<void>
+  /** إلغاء تسليم اتسجّل غلط — بيرجّع الفلوس للصندوق */
+  cancelAidDelivery(dueId: string, reason: string): Promise<void>
+  /** مساعدة لمرة واحدة: مش كل حالة ليها استحقاق شهري */
+  addOneOffAid(p: { family_id: string; aid_type: AidType; amount: number; note?: string | null; on_date?: string }): Promise<string>
   /** ماتسلّمتش — بسبب مكتوب */
   failAid(dueId: string, note: string): Promise<void>
   aidSummary(period: string): Promise<AidSummary>

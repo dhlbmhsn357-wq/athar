@@ -225,12 +225,15 @@ export function Modal({ open, onClose, title, sub, children, footer, wide }:
       onClose={onClose}
       onClick={(e) => { if (e.target === ref.current) onClose() }}
       className={clsx(
-        'mb-0 mt-auto w-full max-w-none overflow-hidden rounded-t-xl bg-white p-0 text-ink shadow-lift',
+        // overflow-clip مش hidden: العنصر المخفي لسه ينفع يتزحلق برمجيًا،
+        // فلما المتصفح كان بيروح للحقل اللي عليه autoFocus كان بيزحلق النافذة
+        // نفسها ورأسها يختفي فوق الشاشة. clip بتمنع ده خالص.
+        'mb-0 mt-auto max-h-[100dvh] w-full max-w-none overflow-clip rounded-t-xl bg-white p-0 text-ink shadow-lift',
         'md:m-auto md:w-[calc(100%-32px)] md:rounded-xl', wide ? 'md:max-w-2xl' : 'md:max-w-lg',
       )}
     >
       {open && (
-        <div dir="rtl" className="flex max-h-[88vh] animate-sheet flex-col md:max-h-[86vh] md:animate-rise">
+        <div dir="rtl" className="flex max-h-[92dvh] animate-sheet flex-col md:max-h-[86dvh] md:animate-rise">
           <div className="mx-auto mt-2.5 h-1 w-10 shrink-0 rounded-full bg-line-strong md:hidden" />
           <div className="flex shrink-0 items-start justify-between gap-3 px-6 pb-4 pt-4 md:pt-5">
             <div>
