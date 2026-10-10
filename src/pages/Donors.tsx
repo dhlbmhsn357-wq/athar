@@ -21,8 +21,14 @@ const METHOD: Record<PayMethod, string> = {
 }
 
 /** حالة الاستحقاق بشكل مفهوم: متأخر = مستحق فات ميعاده ولسه ما اتحصّلش */
-function dueState(due: PledgeDue | null, today: string) {
-  if (!due) return { label: 'من غير تعهد', tone: 'neutral' as const, remaining: 0 }
+function dueState(due: PledgeDue | null, today: string, hasPledge = false) {
+  // مفيش استحقاق للشهر ده: يا إما مفيش تعهد أصلًا، يا إما التعهد
+  // اتسجّل بعد ما الشهر اتولّد — والتاني مش «من غير تعهد»
+  if (!due) {
+    return hasPledge
+      ? { label: 'مستحق الشهر ده لسه ما اتولّدش', tone: 'gold' as const, remaining: 0 }
+      : { label: 'من غير تعهد', tone: 'neutral' as const, remaining: 0 }
+  }
   if (due.status === 'waived') return { label: 'معفى الشهر ده', tone: 'neutral' as const, remaining: 0 }
   const remaining = Math.max(0, due.expected_amount - due.paid_amount)
   if (due.status === 'paid') return { label: 'اتحصّل', tone: 'ok' as const, remaining: 0 }
@@ -142,7 +148,7 @@ export default function Donors() {
       {!!rows.data?.length && (
         <ul className="card divide-y divide-line overflow-hidden">
           {rows.data.map((row) => {
-            const st = dueState(row.due, today)
+            const st = dueState(row.due, today, !!row.pledge)
             const wa = row.donor.phone && row.due && st.remaining > 0
               ? waLink(row.donor.phone, reminderText({
                 donorName: row.donor.name, orgName, period,
@@ -176,13 +182,10 @@ export default function Donors() {
                       <MessageCircle className="h-4 w-4" /> تذكير
                     </a>
                   )}
-                  {canCollect && row.due && st.remaining > 0 && (
+                  {canCollect && (!row.due || st.remaining > 0) && (
                     <Button kind="primary" size="sm" onClick={() => setCollecting(row)}>
-                      <CheckCircle2 className="h-4 w-4" /> سجّل تحصيل
+                      <CheckCircle2 className="h-4 w-4" /> {row.due ? 'سجّل تحصيل' : 'سجّل تبرع'}
                     </Button>
-                  )}
-                  {canCollect && !row.pledge && (
-                    <Button size="sm" onClick={() => setCollecting(row)}>تبرع لمرة واحدة</Button>
                   )}
                   {canEdit && row.due && row.due.status === 'pending' && (
                     <Button kind="ghost" size="sm" onClick={() => setWaiving(row)}>إعفاء</Button>
@@ -272,15 +275,17 @@ function DonorModal({ row, onClose, onDone }: { row: DonorRow | null; onClose: (
     phone: row?.donor.phone ?? '',
     monthly: row?.pledge?.amount ?? 0,
     due_day: row?.pledge?.due_day ?? 1,
+    regular: !!row?.pledge,
     money_type: (row?.pledge?.money_type ?? 'sadaqa') as MoneyType,
     notes: row?.donor.notes ?? '',
   })
   const up = (p: Partial<typeof f>) => setF({ ...f, ...p })
   const save = () => act(async () => {
     if (f.name.trim().length < 3) throw new Error('اكتب اسم المتبرع')
+    if (f.regular && f.monthly <= 0) throw new Error('اكتب المبلغ الشهري، أو خليه متبرع لمرة واحدة')
     await repo.saveDonor({
       id: row?.donor.id, name: f.name, phone: f.phone.trim() || null, notes: f.notes.trim() || null,
-      monthly: f.monthly, due_day: f.due_day, money_type: f.money_type,
+      monthly: f.regular ? f.monthly : 0, due_day: f.due_day, money_type: f.money_type,
     })
     onDone(); onClose()
   }, row ? 'اتحفظت بيانات المتبرع' : 'اتضاف المتبرع')
@@ -296,10 +301,28 @@ function DonorModal({ row, onClose, onDone }: { row: DonorRow | null; onClose: (
           </Field>
         </div>
 
+        <div className="grid gap-2 sm:grid-cols-2">
+          {([
+            { v: true, t: 'متبرع منتظم', d: 'بيتبرع كل شهر بمبلغ ثابت — بيتولّدله استحقاق شهري وبيوصله تذكير.' },
+            { v: false, t: 'تبرع لمرة واحدة', d: 'بيتبرع لما يقدر — تسجّل التبرع وقت ما يجي من غير استحقاق.' },
+          ]).map((o) => (
+            <label key={String(o.v)} className={`cursor-pointer rounded-lg border p-3 transition-colors ${
+              f.regular === o.v ? 'border-brand bg-brand-tint' : 'border-line hover:border-line-strong'}`}>
+              <span className="flex items-center gap-2 text-sm font-medium">
+                <input type="radio" className="accent-brand" checked={f.regular === o.v}
+                  onChange={() => up({ regular: o.v })} />
+                {o.t}
+              </span>
+              <span className="mt-1 block pr-6 text-[13px] text-ink-soft">{o.d}</span>
+            </label>
+          ))}
+        </div>
+
+        {f.regular && (
         <div className="rounded-lg border border-line p-4">
           <div className="mb-3 text-sm font-semibold">التعهد الشهري</div>
           <div className="grid gap-4 md:grid-cols-3">
-            <Field label="المبلغ الشهري (ج.م)" hint="سيبه صفر لو تبرعه مش منتظم">
+            <Field label="المبلغ الشهري (ج.م)">
               <input className="field num" inputMode="numeric" value={f.monthly || ''}
                 onChange={(e) => up({ monthly: Number(e.target.value.replace(/\D/g, '')) || 0 })} />
             </Field>
@@ -315,10 +338,19 @@ function DonorModal({ row, onClose, onDone }: { row: DonorRow | null; onClose: (
           </div>
           {f.monthly > 0 && (
             <p className="mt-3 text-xs text-ink-faint">
-              هيتولّد استحقاق بـ {money(f.monthly)} كل شهر يوم {f.due_day.toLocaleString('ar-EG')}.
+              هيتولّد استحقاق بـ {money(f.monthly)} كل شهر يوم {f.due_day.toLocaleString('ar-EG')} —
+              وهيتعمل استحقاق الشهر ده على طول بعد الحفظ.
             </p>
           )}
         </div>
+        )}
+
+        {!f.regular && (
+          <div className="rounded-lg border border-line bg-paper px-4 py-3 text-[13px] text-ink-soft">
+            هيظهر في الكشف من غير استحقاق، وتسجّل تبرعه من زرار «سجّل تبرع» وقت ما يجي
+            — بأي مبلغ وبأي تاريخ.
+          </div>
+        )}
 
         <Field label="ملاحظات"><input className="field" value={f.notes} onChange={(e) => up({ notes: e.target.value })} /></Field>
       </div>

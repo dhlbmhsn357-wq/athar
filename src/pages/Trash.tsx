@@ -1,6 +1,6 @@
 import { RotateCcw, Trash2 } from 'lucide-react'
 import { useState } from 'react'
-import { Button, Chip, Empty, ErrorBox, Loading, PageHeader } from '../components/ui'
+import { Button, Chip, Empty, ErrorBox, Field, Loading, Modal, PageHeader } from '../components/ui'
 import { repo } from '../lib/db'
 import { date } from '../lib/labels'
 import { useAction, useAsync } from '../lib/useAsync'
@@ -20,6 +20,8 @@ export default function Trash() {
   const { data, loading, error, reload } = useAsync(() => repo.listDeleted(), [])
   const { busy, act } = useAction()
   const [restoring, setRestoring] = useState<string | null>(null)
+  const [purging, setPurging] = useState<DeletedRecord | null>(null)
+  const [confirmText, setConfirmText] = useState('')
 
   const restore = (r: DeletedRecord) => {
     setRestoring(r.row_id)
@@ -58,18 +60,53 @@ export default function Trash() {
                     حذفه {r.deleted_by_name ?? 'غير معروف'} · {date(r.deleted_at)}
                   </p>
                 </div>
-                <Button kind="secondary" size="sm" busy={busy && restoring === r.row_id} onClick={() => restore(r)}>
-                  <RotateCcw className="h-3.5 w-3.5" /> رجّعه
-                </Button>
+                <div className="flex gap-1">
+                  <Button kind="secondary" size="sm" busy={busy && restoring === r.row_id} onClick={() => restore(r)}>
+                    <RotateCcw className="h-3.5 w-3.5" /> رجّعه
+                  </Button>
+                  <Button kind="ghost" size="sm" className="text-bad hover:bg-bad/10 hover:text-bad"
+                    onClick={() => { setPurging(r); setConfirmText('') }}>
+                    مسح نهائي
+                  </Button>
+                </div>
               </li>
             ))}
           </ul>
         )}
 
       <p className="mt-4 text-[13px] text-ink-faint">
-        البيانات مابتتمسحش من قاعدة البيانات خالص — ده عشان سجل التدقيق والحسابات
-        يفضلوا متطابقين. اللي بيتحذف بيختفي من الشاشات بس.
+        الحذف العادي بيخفي السجل من الشاشات بس — بيفضل في القاعدة عشان سجل التدقيق
+        والحسابات يفضلوا متطابقين. و«مسح نهائي» بيشيله من القاعدة خالص ومفيش رجعة،
+        وأي سجل عليه حركة فلوس مابيتمسحش نهائي أبدًا.
       </p>
+
+      {purging && (
+        <Modal open onClose={() => setPurging(null)} title="مسح نهائي" sub={purging.label}
+          footer={<>
+            <Button kind="danger" busy={busy} disabled={confirmText.trim() !== 'مسح'}
+              onClick={() => act(async () => {
+                await repo.purgeRecord(purging.entity, purging.row_id)
+                setPurging(null); reload()
+              }, 'اتمسح نهائي')}>
+              مسح نهائي
+            </Button>
+            <Button kind="ghost" onClick={() => setPurging(null)}>رجوع</Button>
+          </>}>
+          <div className="space-y-3 text-sm">
+            <p className="rounded-lg bg-bad-tint px-3 py-2 text-bad">
+              السجل ده هيتشال من قاعدة البيانات خالص — <b>مفيش رجوع</b>، ومش هيظهر في أي
+              تقرير أو سجل بعد كده.
+            </p>
+            <p className="text-ink-soft">
+              لو انت بس مش عايزه يظهر في الشاشات، سيبه في السلة — ده أأمن.
+            </p>
+            <Field label="اكتب «مسح» عشان تأكّد">
+              <input className="field" autoFocus value={confirmText}
+                onChange={(e) => setConfirmText(e.target.value)} />
+            </Field>
+          </div>
+        </Modal>
+      )}
     </div>
   )
 }

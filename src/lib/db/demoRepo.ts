@@ -463,6 +463,19 @@ export class DemoRepo implements Repo {
     this.save()
   }
 
+  async purgeRecord(entity: DeletableEntity, id: string) {
+    if (!hasRole(this.me(), 'admin')) throw new Error('المسح النهائي للمدير بس')
+    if (entity === 'member') throw new Error('الأعضاء مابيتمسحوش نهائي — اسمهم مربوط بالتصويت وسجل التدقيق')
+    const i = this.s.trash.findIndex((t) => t.entity === entity && t.row_id === id)
+    if (i < 0) throw new Error('السجل ده مش في المحذوفات')
+    if (entity === 'donor' && this.s.donations.some((x) => x.donor_id === id)) {
+      throw new Error('فيه تبرعات مسجّلة من المتبرع ده — مينفعش يتمسح')
+    }
+    // الصفوف المحفوظة في السلة بتتشال خالص
+    this.s.trash = this.s.trash.filter((_, n) => n !== i)
+    this.save()
+  }
+
   async restoreRecord(entity: DeletableEntity, id: string) {
     if (!hasRole(this.me(), 'admin')) throw new Error('الاسترجاع للمدير بس')
     const i = this.s.trash.findIndex((t) => t.entity === entity && t.row_id === id)
@@ -779,6 +792,18 @@ export class DemoRepo implements Repo {
         })
       }
     } else if (existing) existing.status = 'stopped'
+    // استحقاق الشهر الحالي بيتولّد على طول زي الإنتاج
+    if (d.monthly > 0) {
+      const period = todayISO().slice(0, 7)
+      for (const p of this.s.pledges.filter((x) => x.donor_id === id && x.status === 'active')) {
+        if (this.s.dues.some((x) => x.pledge_id === p.id && x.period === period)) continue
+        this.s.dues.push({
+          id: `du-${uid()}`, pledge_id: p.id, period,
+          due_date: `${period}-${String(Math.min(p.due_day || 1, daysInMonth(period))).padStart(2, '0')}`,
+          expected_amount: p.amount, paid_amount: 0, status: 'pending',
+        })
+      }
+    }
     this.save()
     return id
   }

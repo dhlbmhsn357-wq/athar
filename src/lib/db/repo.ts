@@ -60,6 +60,8 @@ export interface Repo {
   deleteRecord(entity: DeletableEntity, id: string, note: string): Promise<void>
   /** يرجّع سجل متحذوف لمكانه */
   restoreRecord(entity: DeletableEntity, id: string): Promise<void>
+  /** مسح نهائي من القاعدة — للمدير، ومش بيرجع */
+  purgeRecord(entity: DeletableEntity, id: string): Promise<void>
   /** اللي لسه في السلة */
   listDeleted(): Promise<DeletedRecord[]>
   saveMember(m: Omit<FamilyMember, 'id'> & { id?: string }): Promise<void>

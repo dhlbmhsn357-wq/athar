@@ -321,6 +321,16 @@ export class SupabaseRepo implements Repo {
   async restoreRecord(entity: DeletableEntity, id: string) {
     check(await this.sb.rpc('restore_record', { p_entity: entity, p_id: id }))
   }
+  async purgeRecord(entity: DeletableEntity, id: string) {
+    // المستند: الملف نفسه بيتشال من التخزين كمان، مش السطر بس
+    if (entity === 'document') {
+      const doc = await this.sb.from('documents').select('storage_path').eq('id', id).maybeSingle()
+      check(await this.sb.rpc('purge_record', { p_entity: entity, p_id: id }))
+      if (doc.data?.storage_path) await this.sb.storage.from('documents').remove([doc.data.storage_path])
+      return
+    }
+    check(await this.sb.rpc('purge_record', { p_entity: entity, p_id: id }))
+  }
   async listDeleted() {
     return check(await this.sb.rpc('deleted_records')) as DeletedRecord[]
   }
@@ -716,6 +726,12 @@ export class SupabaseRepo implements Repo {
       else check(await this.sb.from('pledges').insert({ ...p, donor_id: id }))
     } else if (existing.length) {
       check(await this.sb.from('pledges').update({ status: 'stopped' }).eq('id', existing[0].id))
+    }
+
+    // استحقاق الشهر الحالي بيتولّد على طول، وإلا المتبرع الجديد يفضل
+    // ظاهر «من غير استحقاق» لحد ما حد يضغط زرار التوليد
+    if (d.monthly > 0) {
+      try { await this.sb.rpc('generate_month_dues', { p_period: new Date().toISOString().slice(0, 7) }) } catch { /* مش مشكلة لو اتولّد قبل كده */ }
     }
     return id!
   }

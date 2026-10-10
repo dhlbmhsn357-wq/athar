@@ -173,5 +173,48 @@ ok((await q(`select 1 from categories where id = '${cat.id}'`)).length === 0, 't
 await allow('and it can be restored', `select restore_record('category', '${cat.id}')`)
 ok((await q(`select 1 from categories where id = '${cat.id}'`)).length === 1, 'the category is back')
 
+console.log('\n— المسح النهائي')
+await as(1)
+// صنف نضيف: اتحذف ومفيش عليه حركة
+await db.exec(`select save_item('كرسي متحرك', 'قطعة', 'أدوات طبية', 1500)`)
+const chair = await rootOne(`select id from items where name = 'كرسي متحرك'`)
+await as(1)
+await refuse('a record that is not in the trash cannot be purged',
+  `select purge_record('item', '${chair.id}')`)
+await db.exec(`select delete_record('item', '${chair.id}', 'اتسجّل بالغلط')`)
+await as(4)
+await refuse('a donor officer cannot purge', `select purge_record('item', '${chair.id}')`)
+await as(1)
+await allow('the admin purges it for good', `select purge_record('item', '${chair.id}')`)
+ok((await rootOne(`select count(*)::int n from items where id = '${chair.id}'`)).n === 0,
+   'the row is really gone from the database')
+await as(1)
+ok((await q(`select * from deleted_records() where row_id = '${chair.id}'`)).length === 0,
+   'and it left the trash')
+await as(1)
+await refuse('it cannot be restored after a purge', `select restore_record('item', '${chair.id}')`)
+
+// الفلوس محميّة
+await as(1)
+await db.exec(`insert into donors (id, name) values ('44444444-4444-4444-4444-444444444444','متبرع له تبرع')`)
+const zak = await rootOne(`select id from funds where kind = 'zakat' limit 1`)
+await db.exec(`reset role; insert into donations (donor_id, amount, method, fund_id) values ('44444444-4444-4444-4444-444444444444', 100, 'cash', '${zak.id}')`)
+await as(1)
+await db.exec(`select delete_record('donor', '44444444-4444-4444-4444-444444444444', 'تجربة')`)
+await refuse('a donor who already gave money is never purged',
+  `select purge_record('donor', '44444444-4444-4444-4444-444444444444')`)
+ok((await rootOne(`select count(*)::int n from donations`)).n === 1, 'and the donation is untouched')
+
+// العضو مابيتمسحش
+await as(1)
+await refuse('members are never purged — their name is tied to the record',
+  `select purge_record('member', '${U(2)}')`)
+
+// ومنع الحذف النهائي لسه شغال برّه الدالة
+await db.exec('reset role')
+let hard = true
+try { await db.query(`delete from donations`) } catch { hard = false }
+ok(!hard, 'deleting money rows directly is still blocked for everyone')
+
 console.log(bad ? `\n${bad} FAILED` : '\nALL PASSED')
 process.exit(bad ? 1 : 0)
