@@ -187,12 +187,13 @@ export class SupabaseRepo implements Repo {
       quorum: (get('quorum') as Settings['quorum']) ?? { mode: 'count', normal: 3, urgent: 2 },
       review_months: Number(get('review_months') ?? 6),
       org_name: String(get('org_name') ?? 'الجمعية الخيرية'),
+      approval_mode: (get('approval_mode') as Settings['approval_mode']) ?? 'committee',
     }
   }
   async saveSettings(s: Settings) {
     check(await this.sb.from('settings').upsert([
       { key: 'quorum', value: s.quorum }, { key: 'review_months', value: s.review_months },
-      { key: 'org_name', value: s.org_name },
+      { key: 'org_name', value: s.org_name }, { key: 'approval_mode', value: s.approval_mode },
     ]))
   }
   async listUsers() {
@@ -283,6 +284,10 @@ export class SupabaseRepo implements Repo {
   /** [C1] السبب بيتكتب في سجل التدقيق جوه الدالة، فمش بيضيع */
   async setFamilyStatus(id: string, status: FamilyStatus, note: string) {
     check(await this.sb.rpc('set_family_status', { p_family: id, p_status: status, p_note: note }))
+  }
+
+  async decideFamily(id: string, approved: boolean, note: string) {
+    check(await this.sb.rpc('decide_family', { p_family: id, p_approved: approved, p_note: note }))
   }
 
   async deleteRecord(entity: DeletableEntity, id: string, note: string) {

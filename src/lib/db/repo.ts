@@ -46,6 +46,8 @@ export interface Repo {
   saveFamily(input: FamilyInput): Promise<string>
   /** السبب إلزامي — بيتكتب في سجل التدقيق */
   setFamilyStatus(id: string, status: Family['status'], note: string): Promise<void>
+  /** اعتماد أو رفض مباشر من المدير — لما طريقة الاعتماد تكون direct */
+  decideFamily(id: string, approved: boolean, note: string): Promise<void>
   findDuplicates(nationalId: string | null, phones: string[], excludeId?: string): Promise<Duplicate[]>
   /**
    * حذف ناعم للمدير: السطر بيفضل في القاعدة والسجل، وبيختفي من الشاشات،

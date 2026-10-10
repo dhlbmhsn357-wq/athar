@@ -1,4 +1,4 @@
-import { FileText, Lock, Pencil, Phone, Plus, Send, Trash2, Upload } from 'lucide-react'
+import { CheckCircle2, FileText, Lock, Pencil, Phone, Plus, Send, Trash2, Upload, XCircle } from 'lucide-react'
 import { useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import RequestCard from '../components/RequestCard'
@@ -21,8 +21,8 @@ export default function FamilyDetail() {
   const { id } = useParams()
   const { data: f, loading, error, reload } = useAsync(() => repo.getFamily(id!), [id])
   const [tab, setTab] = useState<Tab>('info')
-  const [modal, setModal] = useState<'submit' | 'status' | 'task' | 'assessment' | 'delete' | null>(null)
-  const { user, areas } = useApp()
+  const [modal, setModal] = useState<'submit' | 'status' | 'task' | 'assessment' | 'delete' | 'approve' | 'reject' | null>(null)
+  const { user, areas, settings } = useApp()
   const nav = useNavigate()
 
   if (error) return <ErrorBox text={error} retry={reload} />
@@ -33,7 +33,10 @@ export default function FamilyDetail() {
   const sup = supervisedAreas(u, areas)
   const inMyArea = sup === 'all' || (!!f.area_id && sup.has(f.area_id))
   const canEdit = hasRole(u, 'admin') || inMyArea || (hasRole(u, 'researcher') && (f.status === 'new' || f.status === 'researching'))
-  const canSubmit = canEdit && !f.open_request && ['new', 'researching', 'suspended', 'rejected'].includes(f.status)
+  const direct = settings?.approval_mode === 'direct'
+  const canSubmit = !direct && canEdit && !f.open_request && ['new', 'researching', 'suspended', 'rejected'].includes(f.status)
+  // في الوضع المباشر المدير بيقرر من غير تصويت، والسبب إلزامي
+  const canDecide = direct && hasRole(u, 'admin')
   const canStatus = hasRole(u, 'admin') || inMyArea
   const canResearch = hasRole(u, 'researcher', 'admin', 'supervisor')
 
@@ -58,6 +61,8 @@ export default function FamilyDetail() {
 
       <div className="mb-5 flex flex-wrap gap-2">
         {canSubmit && <Button kind="primary" onClick={() => setModal('submit')}><Send className="h-4 w-4" /> ارفعها للجنة</Button>}
+        {canDecide && f.status !== 'approved' && <Button kind="primary" onClick={() => setModal('approve')}><CheckCircle2 className="h-4 w-4" /> اعتماد الحالة</Button>}
+        {canDecide && f.status !== 'rejected' && <Button kind="danger" onClick={() => setModal('reject')}><XCircle className="h-4 w-4" /> رفض الحالة</Button>}
         {canResearch && <Button onClick={() => setModal('assessment')}><FileText className="h-4 w-4" /> تسجيل بحث ميداني</Button>}
         {canEdit && <Button onClick={() => nav(`/families/${f.id}/edit`)}><Pencil className="h-4 w-4" /> تعديل البيانات</Button>}
         {can.manageTasks(u) && <Button onClick={() => setModal('task')}><Plus className="h-4 w-4" /> إسناد مهمة</Button>}
@@ -92,6 +97,9 @@ export default function FamilyDetail() {
       {tab === 'history' && <HistoryTab f={f} />}
 
       {modal === 'submit' && <SubmitModal f={f} onClose={() => setModal(null)} onDone={reload} />}
+      {(modal === 'approve' || modal === 'reject') && (
+        <DecideModal f={f} approve={modal === 'approve'} onClose={() => setModal(null)} onDone={reload} />
+      )}
       {modal === 'status' && <StatusModal f={f} onClose={() => setModal(null)} onDone={reload} />}
       {modal === 'assessment' && <AssessmentModal f={f} onClose={() => setModal(null)} onDone={() => { reload(); setTab('research') }} />}
       {modal === 'delete' && <DeleteModal f={f} onClose={() => setModal(null)} />}
@@ -428,6 +436,44 @@ function DeleteModal({ f, onClose }: { f: FamilyFull; onClose: () => void }) {
           لو الأسرة بس ما بقتش مستحقة، الأنسب «إنهاء الحالة» مش الحذف — الحذف للّي اتسجّل بالغلط.
         </p>
         <Field label="سبب الحذف"><input className="field" autoFocus value={note} onChange={(e) => setNote(e.target.value)} /></Field>
+      </div>
+    </Modal>
+  )
+}
+
+/** قرار مباشر من المدير — اعتماد أو رفض من غير تصويت لجنة */
+function DecideModal({ f, approve, onClose, onDone }:
+  { f: FamilyFull; approve: boolean; onClose: () => void; onDone: () => void }) {
+  const { busy, act } = useAction()
+  const [note, setNote] = useState('')
+  const go = () => act(async () => {
+    if (!note.trim()) throw new Error('اكتب سبب القرار')
+    await repo.decideFamily(f.id, approve, note.trim())
+    onClose(); onDone()
+  }, approve ? 'اتعتمدت الحالة' : 'اترفضت الحالة')
+
+  return (
+    <Modal open onClose={onClose} title={approve ? 'اعتماد الحالة' : 'رفض الحالة'} sub={f.head_name}
+      footer={<>
+        <Button kind={approve ? 'primary' : 'danger'} busy={busy} onClick={go}>
+          {approve ? 'اعتماد' : 'رفض'}
+        </Button>
+        <Button kind="ghost" onClick={onClose}>رجوع</Button>
+      </>}>
+      <div className="space-y-3 text-sm">
+        <p>
+          {approve
+            ? `الحالة هتبقى معتمدة وتدخل كشوف المساعدات، وهيتحدّد ليها ميعاد إعادة تقييم.`
+            : 'الحالة هتتسجّل مرفوضة وهتفضل في الملفات بسبب الرفض.'}
+        </p>
+        {!f.assessments.length && approve && (
+          <p className="rounded-lg bg-gold-tint px-3 py-2 text-gold-ink">
+            الحالة دي لسه متعملهاش بحث ميداني. تقدر تعتمدها، بس الأفضل تتزار الأول.
+          </p>
+        )}
+        <Field label="سبب القرار" hint="بيتسجّل باسمك في سجل الحالة">
+          <input className="field" autoFocus value={note} onChange={(e) => setNote(e.target.value)} />
+        </Field>
       </div>
     </Modal>
   )

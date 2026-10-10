@@ -156,7 +156,14 @@ export interface ImportBatch {
 }
 
 export interface Quorum { mode: 'count' | 'percent'; normal: number; urgent: number }
-export interface Settings { quorum: Quorum; review_months: number; org_name: string }
+/**
+ * طريقة اعتماد الحالات:
+ *  committee = تصويت اللجنة بالنصاب
+ *  direct    = المدير بيعتمد أو يرفض بنفسه بسبب مكتوب
+ */
+export type ApprovalMode = 'committee' | 'direct'
+
+export interface Settings { quorum: Quorum; review_months: number; org_name: string; approval_mode: ApprovalMode }
 
 export interface FamilyFilter {
   q?: string

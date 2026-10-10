@@ -32,14 +32,40 @@ function QuorumPanel() {
   const need = (v: number) => (s.quorum.mode === 'count' ? Math.max(1, v) : Math.max(1, Math.ceil((n * v) / 100)))
   const q = s.quorum
   const setQ = (p: Partial<Settings['quorum']>) => setS({ ...s, quorum: { ...q, ...p } })
+  const direct = s.approval_mode === 'direct'
   const save = () => act(async () => {
-    if (q.mode === 'count' && (q.normal > n || q.urgent > n)) throw new Error(`عدد الأصوات أكبر من أعضاء اللجنة (${n})`)
+    if (!direct && q.mode === 'count' && (q.normal > n || q.urgent > n)) throw new Error(`عدد الأصوات أكبر من أعضاء اللجنة (${n})`)
     await repo.saveSettings(s); await refreshRefs(); setDraft(null)
-  }, 'اتحفظ النصاب')
+  }, 'اتحفظت الإعدادات')
 
   return (
-    <Panel title="نصاب اللجنة" actions={<span className="text-sm text-ink-soft">{n.toLocaleString('ar-EG')} عضو حاليًا</span>}>
+    <Panel title="اعتماد الحالات" actions={<span className="text-sm text-ink-soft">{n.toLocaleString('ar-EG')} عضو لجنة</span>}>
       <div className="space-y-4">
+        <div className="grid gap-2 sm:grid-cols-2">
+          {([
+            { v: 'committee' as const, t: 'بتصويت اللجنة', d: 'الحالة بتترفع للجنة وتتعتمد لما الأصوات توصل النصاب.' },
+            { v: 'direct' as const, t: 'بقرار المدير مباشرة', d: 'المدير بيعتمد أو يرفض بنفسه بسبب مكتوب، من غير تصويت.' },
+          ]).map((o) => (
+            <label key={o.v} className={`cursor-pointer rounded-lg border p-3 transition-colors ${
+              s.approval_mode === o.v ? 'border-brand bg-brand-tint' : 'border-line hover:border-line-strong'}`}>
+              <span className="flex items-center gap-2 text-sm font-medium">
+                <input type="radio" className="accent-brand" checked={s.approval_mode === o.v}
+                  onChange={() => setS({ ...s, approval_mode: o.v })} />
+                {o.t}
+              </span>
+              <span className="mt-1 block pr-6 text-[13px] text-ink-soft">{o.d}</span>
+            </label>
+          ))}
+        </div>
+
+        {direct && (
+          <p className="rounded-lg bg-gold-tint px-3 py-2 text-[13px] text-gold-ink">
+            القرار المباشر للمدير بس، والسبب إلزامي وبيتسجّل في سجل الحالة — فالاعتماد يفضل عليه أثر
+            حتى من غير لجنة.
+          </p>
+        )}
+
+        {!direct && <>
         <div className="flex flex-wrap gap-4">
           {(['count', 'percent'] as const).map((m) => (
             <label key={m} className="flex cursor-pointer items-center gap-2 text-sm">
@@ -59,6 +85,7 @@ function QuorumPanel() {
             </Field>
           ))}
         </div>
+        </>}
         <Field label="اسم الجمعية" hint="بيظهر في الإيصالات ورسايل التذكير والتقارير">
           <input className="field" value={s.org_name} onChange={(e) => setS({ ...s, org_name: e.target.value })} />
         </Field>

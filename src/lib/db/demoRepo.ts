@@ -24,7 +24,7 @@ function load(): DemoState {
     const raw = localStorage.getItem(KEY)
     if (raw) {
       const s = JSON.parse(raw) as DemoState
-      if (s.version >= 2 && s.version <= 4) return migrate(s)
+      if (s.version >= 2 && s.version <= 5) return migrate(s)
     }
   } catch { /* storage unavailable: fall back to fresh state */ }
   return buildEmptyState()
@@ -32,12 +32,12 @@ function load(): DemoState {
 
 /**
  * ترحيل حالة محفوظة من نسخة أقدم: بنضيف اللي ناقص بس ومابنلمسش
- * أي بيانات موجودة. (٣ ضافت المتبرعين، و٤ سلة المحذوفات.)
+ * أي بيانات موجودة. (٣ المتبرعين، ٤ سلة المحذوفات، ٥ طريقة الاعتماد.)
  */
 function migrate(s: DemoState): DemoState {
   return {
     ...s,
-    version: 4,
+    version: 5,
     trash: s.trash ?? [],
     donors: s.donors ?? [],
     pledges: s.pledges ?? [],
@@ -45,7 +45,7 @@ function migrate(s: DemoState): DemoState {
     donations: s.donations ?? [],
     allocations: s.allocations ?? [],
     receiptSeq: s.receiptSeq ?? 0,
-    settings: { ...s.settings, org_name: s.settings?.org_name ?? 'الجمعية الخيرية' },
+    settings: { ...s.settings, org_name: s.settings?.org_name ?? 'الجمعية الخيرية', approval_mode: s.settings?.approval_mode ?? 'committee' },
   }
 }
 
@@ -291,6 +291,46 @@ export class DemoRepo implements Repo {
   }
 
   /**
+   * قرار مباشر على حالة من غير تصويت — للمدير بس ولما تكون طريقة
+   * الاعتماد "direct". القرار بيتسجّل كطلب متقرر عشان السجل يفضل كامل.
+   */
+  async decideFamily(id: string, approved: boolean, note: string) {
+    const u = this.me()
+    if (!hasRole(u, 'admin')) throw new Error('الاعتماد المباشر للمدير بس')
+    if (this.s.settings.approval_mode !== 'direct') {
+      throw new Error('الاعتماد دلوقتي بتصويت اللجنة — غيّره من الإعدادات لو عايز قرار مباشر')
+    }
+    if (!note.trim()) throw new Error('اكتب سبب القرار')
+    const fam = this.s.families.find((x) => x.id === id)
+    if (!fam) throw new Error('الحالة مش موجودة')
+    if (approved && fam.status === 'approved') throw new Error('الحالة معتمدة بالفعل')
+    if (!approved && fam.status === 'rejected') throw new Error('الحالة مرفوضة بالفعل')
+
+    const verb = approved ? 'اعتمدها المدير' : 'رفضها المدير'
+    const open = this.s.requests.find((r) => r.entity_id === id && r.status === 'open')
+    if (open) {
+      open.status = approved ? 'approved' : 'rejected'
+      open.decided_at = nowISO()
+      open.summary = `${open.summary ? `${open.summary} · ` : ''}${verb}: ${note.trim()}`
+    } else {
+      this.s.requests.push({
+        id: `rq-${uid()}`, entity_type: 'family', entity_id: id,
+        title: `قرار مباشر: ${fam.head_name}`, summary: note.trim(), amount: null,
+        is_urgent: false, required_votes: 0, status: approved ? 'approved' : 'rejected',
+        decided_at: nowISO(), opened_by: u.id, created_at: nowISO(), votes: [],
+      })
+    }
+
+    fam.status = approved ? 'approved' : 'rejected'
+    fam.status_note = `${verb}: ${note.trim()}`
+    fam.next_review_at = approved
+      ? new Date(Date.now() + (this.s.settings.review_months || 6) * 30 * 864e5).toISOString().slice(0, 10)
+      : null
+    this.log(id, 'status', `${verb}: ${note.trim()}`)
+    this.save()
+  }
+
+  /**
    * الحذف في الإنتاج ناعم (deleted_at) والسطر بيفضل في القاعدة.
    * هنا بنشيل الصفوف من الحالة وبنحطها في السلة بنفس الشكل، فالاسترجاع
    * بيرجّعها زي ما كانت والشاشات ما تحتاجش تفلتر أي حاجة.
@@ -493,6 +533,9 @@ export class DemoRepo implements Repo {
     const sup = supervisedAreas(u, this.s.areas)
     if (!hasRole(u, 'admin') && !(sup === 'all' || (f.area_id && sup.has(f.area_id)))) {
       throw new Error('رفع الحالة للجنة من صلاحية مشرف المنطقة أو المدير')
+    }
+    if (this.s.settings.approval_mode === 'direct') {
+      throw new Error('الاعتماد دلوقتي بقرار المدير مباشرة — مفيش رفع للجنة')
     }
     if (f.status === 'approved') throw new Error('الحالة معتمدة بالفعل')
     if (this.s.requests.some((r) => r.entity_id === familyId && r.status === 'open')) throw new Error('الحالة دي مرفوعة للجنة بالفعل ومستنية التصويت')
