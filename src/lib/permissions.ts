@@ -45,6 +45,7 @@ export const can = {
   manageTasks: (u: AppUser | null) => hasRole(u, 'admin', 'supervisor'),
   manageVolunteers: (u: AppUser | null) => hasRole(u, 'admin', 'supervisor'),
   donors: (u: AppUser | null) => hasRole(u, 'admin', 'donor_officer', 'treasurer', 'auditor'),
+  aid: (u: AppUser | null) => hasRole(u, 'admin', 'treasurer', 'distributor', 'auditor', 'committee'),
   import: (u: AppUser | null) => hasRole(u, 'admin', 'supervisor'),
   reports: (u: AppUser | null) => hasRole(u, 'admin', 'supervisor', 'committee', 'auditor', 'treasurer', 'donor_officer'),
   settings: (u: AppUser | null) => hasRole(u, 'admin'),

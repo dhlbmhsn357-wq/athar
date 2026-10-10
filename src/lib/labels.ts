@@ -97,3 +97,17 @@ export function people(n: number) {
   if (n >= 3 && n <= 10) return `${num(n)} أفراد`
   return `${num(n)} فرد`
 }
+
+export const AID_TYPE_LABEL: Record<import('./types').AidType, string> = {
+  cash: 'نقدي',
+  in_kind: 'عيني',
+  medicine: 'علاج ودواء',
+  education: 'تعليم',
+  orphan_sponsorship: 'كفالة يتيم',
+}
+
+export const DELIVERY_LABEL: Record<import('./types').DeliveryStatus, string> = {
+  pending: 'لسه ماتسلّمتش',
+  delivered: 'اتسلّمت',
+  failed: 'ماتسلّمتش',
+}

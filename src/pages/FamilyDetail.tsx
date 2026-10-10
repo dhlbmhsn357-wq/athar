@@ -3,6 +3,7 @@ import { useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import RequestCard from '../components/RequestCard'
 import { DeleteButton, DeleteRecord } from '../components/DeleteRecord'
+import { FamilyAid } from './Aid'
 import TaskModal from '../components/TaskModal'
 import { Button, Check, Chip, Empty, ErrorBox, Field, Loading, Modal, NeedGauge, Panel, StatusBadge, Tabs } from '../components/ui'
 import { repo } from '../lib/db'
@@ -15,7 +16,7 @@ import { areaName, useApp, userName } from '../lib/store'
 import type { FamilyFull, FamilyMember, FamilyStatus } from '../lib/types'
 import { useAction, useAsync } from '../lib/useAsync'
 
-type Tab = 'info' | 'members' | 'research' | 'docs' | 'tasks' | 'history'
+type Tab = 'info' | 'members' | 'research' | 'docs' | 'aid' | 'tasks' | 'history'
 
 export default function FamilyDetail() {
   const { id } = useParams()
@@ -84,6 +85,7 @@ export default function FamilyDetail() {
           { id: 'members', label: 'الأفراد', count: f.members.length },
           { id: 'research', label: 'البحث الاجتماعي', count: f.assessments.length },
           { id: 'docs', label: 'المستندات', count: f.documents.length },
+          ...(can.aid(u) ? [{ id: 'aid' as Tab, label: 'المساعدات' }] : []),
           { id: 'tasks', label: 'المهام' },
           { id: 'history', label: 'السجل' },
         ]}
@@ -93,6 +95,7 @@ export default function FamilyDetail() {
       {tab === 'members' && <MembersTab f={f} canEdit={canEdit} reload={reload} />}
       {tab === 'research' && <ResearchTab f={f} reload={reload} />}
       {tab === 'docs' && <DocsTab f={f} reload={reload} canEdit={canEdit} />}
+      {tab === 'aid' && <FamilyAid familyId={f.id} status={f.status} />}
       {tab === 'tasks' && <FamilyTasks familyId={f.id} familyName={f.head_name} />}
       {tab === 'history' && <HistoryTab f={f} />}
 

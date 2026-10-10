@@ -342,3 +342,62 @@ export interface DeletedRecord {
   deleted_at: string
   deleted_by_name: string | null
 }
+
+// ---------- المساعدات الشهرية ----------
+export type AidType = 'cash' | 'in_kind' | 'medicine' | 'education' | 'orphan_sponsorship'
+export type DeliveryStatus = 'pending' | 'delivered' | 'failed'
+
+/** خطة ثابتة: الأسرة دي بتاخد كذا كل شهر يوم كذا */
+export interface AidPlan {
+  id: string
+  family_id: string
+  aid_type: AidType
+  amount: number
+  due_day: number
+  fund_id: string | null
+  note: string | null
+  status: 'active' | 'stopped'
+  start_date: string
+  end_date: string | null
+}
+
+/** استحقاق شهر واحد من الخطة، وحالته: اتسلّم ولا لأ */
+export interface AidDue {
+  id: string
+  plan_id: string
+  family_id: string
+  period: string
+  due_date: string
+  amount: number
+  status: DeliveryStatus
+  delivered_at: string | null
+  delivered_by: string | null
+  note: string | null
+}
+
+export interface AidRow {
+  due: AidDue
+  plan: Pick<AidPlan, 'id' | 'aid_type' | 'amount' | 'due_day' | 'note'>
+  family: { id: string; code: string; head_name: string; area_id: string | null; phones: string[] }
+}
+
+export interface AidSummary {
+  period: string
+  families: number
+  due_total: number
+  delivered: number
+  delivered_total: number
+  pending: number
+  failed: number
+  late: number
+}
+
+export interface AidPlanInput {
+  id?: string
+  family_id: string
+  aid_type: AidType
+  amount: number
+  due_day: number
+  fund_id?: string | null
+  note?: string | null
+}

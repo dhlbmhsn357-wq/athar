@@ -3,6 +3,7 @@ import type {
   FamilyFilter, FamilyFull, FamilyInput, FamilyMember, ImportBatch, ImportResult, ImportRow, MemberUpdate, NewMember,
   Settings, Task, TaskStatus, Volunteer, VoteChoice,
   Donation, DonorInput, DonorRow, MonthReport, MonthSummary, PayMethod, Receipt,
+  AidDue, AidPlan, AidPlanInput, AidRow, AidSummary,
   DeletableEntity, DeletedRecord,
 } from '../types'
 
@@ -96,6 +97,38 @@ export interface Repo {
   waiveDue(dueId: string, note: string): Promise<void>
   listDonations(period: string): Promise<(Donation & { donor_name: string })[]>
   getReceipt(donationId: string): Promise<Receipt | null>
+
+  // المساعدات الشهرية (المرحلة ٣)
+  /** استحقاقات الشهر لكل الأسر، مع خطتها وبياناتها */
+  listAid(period: string, q?: string): Promise<AidRow[]>
+  /** خطة الأسرة الحالية وسجل تسليماتها */
+  familyAid(familyId: string): Promise<{ plan: AidPlan | null; dues: AidDue[] }>
+  saveAidPlan(p: AidPlanInput): Promise<string>
+  /** إيقاف المساعدة — السبب إلزامي */
+  stopAidPlan(id: string, note: string): Promise<void>
+  /** يولّد استحقاقات الشهر — تتنادى أكتر من مرة من غير تكرار */
+  generateAidDues(period: string): Promise<number>
+  /** تسجيل التسليم: مين سلّم وإمتى */
+  deliverAid(dueId: string, by: string | null, note: string): Promise<void>
+  /** ماتسلّمتش — بسبب مكتوب */
+  failAid(dueId: string, note: string): Promise<void>
+  aidSummary(period: string): Promise<AidSummary>
+
+  // المساعدات الشهرية (المرحلة ٣)
+  /** استحقاقات الشهر لكل الأسر، مع خطتها وبياناتها */
+  listAid(period: string, q?: string): Promise<AidRow[]>
+  /** خطة الأسرة الحالية وسجل تسليماتها */
+  familyAid(familyId: string): Promise<{ plan: AidPlan | null; dues: AidDue[] }>
+  saveAidPlan(p: AidPlanInput): Promise<string>
+  /** إيقاف المساعدة — السبب إلزامي */
+  stopAidPlan(id: string, note: string): Promise<void>
+  /** يولّد استحقاقات الشهر — تتنادى أكتر من مرة من غير تكرار */
+  generateAidDues(period: string): Promise<number>
+  /** تسجيل التسليم: مين سلّم وإمتى */
+  deliverAid(dueId: string, by: string | null, note: string): Promise<void>
+  /** ماتسلّمتش — بسبب مكتوب */
+  failAid(dueId: string, note: string): Promise<void>
+  aidSummary(period: string): Promise<AidSummary>
 
   /** بيانات التقرير الشهري */
   monthReport(period: string): Promise<MonthReport>

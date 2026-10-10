@@ -7,6 +7,7 @@ import type {
   FamilyInput, FamilyStatus, ImportResult, ImportRow, Settings, Task, VoteChoice,
   DonorInput, DonorRow, MonthReport, MonthSummary, Receipt,
   DeletableEntity, DeletedRecord,
+  AidPlanInput, AidRow, AidSummary,
 } from '../types'
 import { normalizeUsername, passwordError, usernameError } from '../accounts'
 import type { MemberUpdate, NewMember } from '../types'
@@ -24,7 +25,7 @@ function load(): DemoState {
     const raw = localStorage.getItem(KEY)
     if (raw) {
       const s = JSON.parse(raw) as DemoState
-      if (s.version >= 2 && s.version <= 5) return migrate(s)
+      if (s.version >= 2 && s.version <= 6) return migrate(s)
     }
   } catch { /* storage unavailable: fall back to fresh state */ }
   return buildEmptyState()
@@ -32,13 +33,15 @@ function load(): DemoState {
 
 /**
  * ترحيل حالة محفوظة من نسخة أقدم: بنضيف اللي ناقص بس ومابنلمسش
- * أي بيانات موجودة. (٣ المتبرعين، ٤ سلة المحذوفات، ٥ طريقة الاعتماد.)
+ * أي بيانات موجودة. (٣ المتبرعين، ٤ المحذوفات، ٥ طريقة الاعتماد، ٦ المساعدات.)
  */
 function migrate(s: DemoState): DemoState {
   return {
     ...s,
-    version: 5,
+    version: 6,
     trash: s.trash ?? [],
+    aidPlans: s.aidPlans ?? [],
+    aidDues: s.aidDues ?? [],
     donors: s.donors ?? [],
     pledges: s.pledges ?? [],
     dues: s.dues ?? [],
@@ -886,6 +889,146 @@ export class DemoRepo implements Repo {
     }
   }
 
+
+  // ---------- المساعدات الشهرية ----------
+  private aidDay(period: string, day: number) {
+    const [y, m] = period.split('-').map(Number)
+    const last = new Date(y, m, 0).getDate()
+    return `${period}-${String(Math.min(day || 1, last)).padStart(2, '0')}`
+  }
+
+  async listAid(period: string, q?: string): Promise<AidRow[]> {
+    await delay()
+    const needle = arNorm(q ?? '')
+    return this.s.aidDues
+      .filter((d) => d.period === period)
+      .map((due) => ({
+        due,
+        plan: this.s.aidPlans.find((p) => p.id === due.plan_id)!,
+        family: this.s.families.find((f) => f.id === due.family_id)!,
+      }))
+      .filter((r) => r.plan && r.family)
+      .filter((r) => !needle
+        || arNorm(r.family.head_name).includes(needle)
+        || r.family.code.toLowerCase().includes(needle)
+        || r.family.phones.some((p) => p.includes(q ?? '')))
+      .sort((a, b) => a.due.due_date.localeCompare(b.due.due_date)) as AidRow[]
+  }
+
+  async familyAid(familyId: string) {
+    await delay()
+    return {
+      plan: this.s.aidPlans.find((p) => p.family_id === familyId) ?? null,
+      dues: this.s.aidDues.filter((d) => d.family_id === familyId)
+        .sort((a, b) => b.due_date.localeCompare(a.due_date)),
+    }
+  }
+
+  async saveAidPlan(p: AidPlanInput) {
+    if (!hasRole(this.me(), 'admin', 'treasurer')) throw new Error('تخصيص المساعدات للمدير أو أمين الصندوق')
+    const fam = this.s.families.find((f) => f.id === p.family_id)
+    if (!fam) throw new Error('الحالة مش موجودة')
+    if (fam.status !== 'approved') throw new Error('الحالة لازم تكون معتمدة الأول عشان تتخصّصلها مساعدة')
+    if (p.amount < 0) throw new Error('المبلغ مايصحّش يكون بالسالب')
+    if (p.due_day < 1 || p.due_day > 31) throw new Error('يوم الاستحقاق من ١ لـ ٣١')
+
+    if (p.id) {
+      const plan = this.s.aidPlans.find((x) => x.id === p.id)
+      if (!plan) throw new Error('الخطة مش موجودة')
+      Object.assign(plan, { aid_type: p.aid_type, amount: p.amount, due_day: p.due_day, note: p.note ?? null })
+      this.save()
+      return plan.id
+    }
+    if (this.s.aidPlans.some((x) => x.family_id === p.family_id && x.status === 'active')) {
+      throw new Error('الأسرة دي عندها خطة مساعدة شغالة — عدّلها أو أوقفها الأول')
+    }
+    const id = `ap-${uid()}`
+    this.s.aidPlans.push({
+      id, family_id: p.family_id, aid_type: p.aid_type, amount: p.amount, due_day: p.due_day,
+      fund_id: p.fund_id ?? null, note: p.note ?? null, status: 'active',
+      start_date: todayISO(), end_date: null,
+    })
+    this.save()
+    return id
+  }
+
+  async stopAidPlan(id: string, note: string) {
+    if (!hasRole(this.me(), 'admin', 'treasurer')) throw new Error('إيقاف المساعدة للمدير أو أمين الصندوق')
+    if (!note.trim()) throw new Error('اكتب سبب الإيقاف')
+    const plan = this.s.aidPlans.find((x) => x.id === id && x.status === 'active')
+    if (!plan) throw new Error('الخطة مش موجودة أو متوقفة بالفعل')
+    plan.status = 'stopped'
+    plan.end_date = todayISO()
+    plan.note = `اتوقفت: ${note.trim()}`
+    for (const d of this.s.aidDues) {
+      if (d.plan_id === id && d.status === 'pending') { d.status = 'failed'; d.note = 'اتوقفت الخطة' }
+    }
+    this.save()
+  }
+
+  async generateAidDues(period: string) {
+    if (!hasRole(this.me(), 'admin', 'treasurer')) throw new Error('توليد استحقاقات الشهر للمدير أو أمين الصندوق')
+    let n = 0
+    for (const p of this.s.aidPlans.filter((x) => x.status === 'active')) {
+      const fam = this.s.families.find((f) => f.id === p.family_id)
+      if (!fam || fam.status !== 'approved') continue
+      if (this.s.aidDues.some((d) => d.plan_id === p.id && d.period === period)) continue
+      this.s.aidDues.push({
+        id: `ad-${uid()}`, plan_id: p.id, family_id: p.family_id, period,
+        due_date: this.aidDay(period, p.due_day), amount: p.amount,
+        status: 'pending', delivered_at: null, delivered_by: null, note: null,
+      })
+      n++
+    }
+    this.save()
+    return n
+  }
+
+  async deliverAid(dueId: string, by: string | null, note: string) {
+    const me = this.me()
+    if (!hasRole(me, 'admin', 'treasurer', 'distributor')) {
+      throw new Error('تسجيل التسليم للمدير أو أمين الصندوق أو الموزّع')
+    }
+    const d = this.s.aidDues.find((x) => x.id === dueId)
+    if (!d) throw new Error('الاستحقاق مش موجود')
+    if (d.status === 'delivered') throw new Error('اتسلّم بالفعل')
+    const who = by ?? me.id
+    if (who !== me.id && !hasRole(me, 'admin', 'treasurer')) throw new Error('تقدر تسجّل التسليم باسمك انت بس')
+    d.status = 'delivered'
+    d.delivered_at = nowISO()
+    d.delivered_by = who
+    d.note = note.trim() || null
+    this.save()
+  }
+
+  async failAid(dueId: string, note: string) {
+    if (!hasRole(this.me(), 'admin', 'treasurer', 'distributor')) {
+      throw new Error('تعديل الاستحقاق للمدير أو أمين الصندوق أو الموزّع')
+    }
+    if (!note.trim()) throw new Error('اكتب السبب')
+    const d = this.s.aidDues.find((x) => x.id === dueId)
+    if (!d) throw new Error('الاستحقاق مش موجود')
+    if (d.status === 'delivered') throw new Error('اتسلّم خلاص — مينفعش ترجّعه')
+    d.status = 'failed'
+    d.note = note.trim()
+    this.save()
+  }
+
+  async aidSummary(period: string): Promise<AidSummary> {
+    const rows = this.s.aidDues.filter((d) => d.period === period)
+    const sum = (list: typeof rows) => list.reduce((t, d) => t + d.amount, 0)
+    const today = todayISO()
+    return {
+      period,
+      families: rows.length,
+      due_total: sum(rows),
+      delivered: rows.filter((d) => d.status === 'delivered').length,
+      delivered_total: sum(rows.filter((d) => d.status === 'delivered')),
+      pending: rows.filter((d) => d.status === 'pending').length,
+      failed: rows.filter((d) => d.status === 'failed').length,
+      late: rows.filter((d) => d.status === 'pending' && d.due_date < today).length,
+    }
+  }
 
   async monthReport(period: string): Promise<MonthReport> {
     const inMonth = (iso: string | null | undefined) => !!iso && iso.slice(0, 7) === period
