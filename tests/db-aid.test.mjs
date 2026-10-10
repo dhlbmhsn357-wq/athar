@@ -168,5 +168,45 @@ ok(!faked, 'but nobody can assign a task under someone else name')
 await as(1)
 ok((await q(`select 1 from tasks where title = 'راجع الملف'`)).length === 1, 'the admin sees the task assigned to him')
 
+console.log('\n— تأجيل البداية بيشيل القديم')
+await as(1)
+await db.exec(`insert into families (head_name) values ('أسرة التأجيل')`)
+const f3 = await rootOne(`select id from families where head_name = 'أسرة التأجيل'`)
+await as(1)
+await db.exec(`select decide_family('${f3.id}', true, 'تمام')`)
+await as(2)
+const p3 = (await one(`select save_aid_plan('${f3.id}', 'cash', 500, 1::smallint, null, null, null, '2028-01-01') id`)).id
+await db.exec(`select generate_aid_dues('2028-01')`)
+ok((await q(`select 1 from aid_dues where plan_id = '${p3}' and deleted_at is null`)).length === 1, 'January is generated')
+// بنأجّلها لفبراير — يناير المفتوح لازم يختفي
+await as(2)
+await allow('the start is pushed to February',
+  `select save_aid_plan('${f3.id}', 'cash', 500, 1::smallint, null, null, '${p3}', '2028-02-01')`)
+ok((await q(`select 1 from aid_dues where plan_id = '${p3}' and deleted_at is null`)).length === 0,
+   'the January due that nobody collected is cleared, so it stops showing as late')
+await as(2)
+ok((await q(`select generate_aid_dues('2028-01') n`))[0].n === 0, 'and January is not generated again')
+await db.exec(`select generate_aid_dues('2028-02')`)
+ok((await q(`select 1 from aid_dues where plan_id = '${p3}' and period = '2028-02' and deleted_at is null`)).length === 1,
+   'February is the first month now')
+
+// واللي اتسلّم مابيتشالش
+await as(2)
+const feb3 = await rootOne(`select id from aid_dues where plan_id = '${p3}' and period = '2028-02'`)
+await as(2)
+await db.exec(`select deliver_aid('${feb3.id}')`)
+await as(2)
+await allow('the start is pushed again after a delivery',
+  `select save_aid_plan('${f3.id}', 'cash', 500, 1::smallint, null, null, '${p3}', '2028-05-01')`)
+ok((await q(`select 1 from aid_dues where id = '${feb3.id}' and deleted_at is null`)).length === 1,
+   'what was already handed over is never cleared')
+
+console.log('\n— معرّفات الرئيسية')
+await as(1)
+const dash = (await one(`select dashboard_stats() s`)).s
+ok(Array.isArray(dash.by_category), 'the dashboard returns the category breakdown')
+ok(dash.by_category.every((c) => !!c.id), 'and every row carries its id so it can link to the cases')
+ok(dash.by_area.every((a) => !!a.id), 'same for the areas')
+
 console.log(bad ? `\n${bad} FAILED` : '\nALL PASSED')
 process.exit(bad ? 1 : 0)

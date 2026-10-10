@@ -74,11 +74,18 @@ export interface Assessment {
   created_at: string
 }
 
+export interface StorageUsage {
+  files: number
+  bytes: number
+  removed_bytes: number
+}
+
 export interface DocumentRec {
   id: string
   owner_id: string
   kind: string
   file_name: string
+  size_bytes?: number | null
   storage_path: string
   is_sensitive: boolean
   created_at: string
@@ -204,8 +211,9 @@ export interface ImportResult {
 export interface DashboardStats {
   families_total: number
   by_status: Record<FamilyStatus, number>
-  by_category: { name: string; count: number }[]
-  by_area: { name: string; count: number }[]
+  /** المعرّف جنب الاسم عشان الضغط على السطر يودّي لحالاته */
+  by_category: { id: string; name: string; count: number }[]
+  by_area: { id: string; name: string; count: number }[]
   open_requests: number
   my_pending_votes: number
   tasks_overdue: number

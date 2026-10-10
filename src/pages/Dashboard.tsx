@@ -115,10 +115,10 @@ export default function Dashboard() {
 
           <div className="mt-6 grid items-start gap-6 md:grid-cols-2">
             <Panel title="الحالات المعتمدة حسب التصنيف">
-              <Bars rows={d.by_category} />
+              <Bars rows={d.by_category} param="cat" />
               <p className="mt-4 text-xs text-ink-faint">الحالة ممكن تاخد أكتر من تصنيف، فالمجموع أكبر من عدد الحالات.</p>
             </Panel>
-            <Panel title="الحالات المعتمدة حسب المنطقة"><Bars rows={d.by_area} /></Panel>
+            <Panel title="الحالات المعتمدة حسب المنطقة"><Bars rows={d.by_area} param="area" /></Panel>
           </div>
         </>
       )}
@@ -126,18 +126,22 @@ export default function Dashboard() {
   )
 }
 
-function Bars({ rows }: { rows: { name: string; count: number }[] }) {
+/** كل سطر لينك يودّي للحالات المعتمدة اللي فيه */
+function Bars({ rows, param }: { rows: { id: string; name: string; count: number }[]; param: 'cat' | 'area' }) {
   if (!rows.length) return <p className="py-6 text-center text-sm text-ink-soft">لسه مفيش حالات معتمدة.</p>
   const max = Math.max(1, ...rows.map((r) => r.count))
   return (
-    <ul className="space-y-3">
+    <ul className="space-y-1">
       {rows.map((r) => (
-        <li key={r.name} className="grid grid-cols-[7.5rem_minmax(0,1fr)_2.25rem] items-center gap-3 text-sm">
+        <li key={r.id}>
+          <Link to={`/families?status=approved&${param}=${r.id}`}
+            className="grid grid-cols-[7.5rem_minmax(0,1fr)_2.25rem] items-center gap-3 rounded-lg px-2 py-1.5 text-sm transition-colors hover:bg-mist">
           <span className="truncate text-ink-soft">{r.name}</span>
           <span className="h-2 rounded-full bg-line/70">
             <span className="block h-2 rounded-full bg-brand" style={{ width: `${(r.count / max) * 100}%` }} />
           </span>
           <span className="num text-left font-semibold">{r.count.toLocaleString('ar-EG')}</span>
+          </Link>
         </li>
       ))}
     </ul>

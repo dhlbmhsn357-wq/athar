@@ -1,5 +1,6 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js'
 import { arNorm } from '../arabic'
+import { compressImage } from '../image'
 import { STATUS_LABEL } from '../labels'
 import { areaSubtree } from '../permissions'
 import type {
@@ -9,7 +10,7 @@ import type {
   Donation, Donor, DonorInput, DonorRow, MonthReport, MonthSummary, Pledge, PledgeDue, Receipt,
   DeletableEntity, DeletedRecord,
   AidDue, AidPlan, AidPlanInput, AidRow, AidSummary, AidType,
-  ItemInput, ResourcesSummary, StockMove, StoreItem,
+  ItemInput, ResourcesSummary, StockMove, StoreItem, StorageUsage,
 } from '../types'
 import { normalizeUsername, passwordError, usernameError, usernameToEmail } from '../accounts'
 import type { Repo } from './repo'
@@ -354,12 +355,14 @@ export class SupabaseRepo implements Repo {
     // أسماء زي "Screenshot 2026-10-10 at 15.53.12.png" كانت بتعمل
     // مفتاح مكسور فالملف مايفتحش بعدين. الاسم الأصلي بيتخزّن في
     // العمود file_name وبيتعرض زي ما هو.
-    const ext = (file.name.match(/\.([A-Za-z0-9]{1,8})$/)?.[1] ?? 'bin').toLowerCase()
+    // الصورة بتتصغّر قبل الرفع — نفس الوضوح ومساحة أقل بكتير
+    const { file: small } = await compressImage(file)
+    const ext = (small.name.match(/\.([A-Za-z0-9]{1,8})$/)?.[1] ?? 'bin').toLowerCase()
     const path = `families/${familyId}/${crypto.randomUUID()}.${ext}`
-    check(await this.sb.storage.from('documents').upload(path, file, { contentType: file.type || undefined }))
+    check(await this.sb.storage.from('documents').upload(path, small, { contentType: small.type || undefined }))
     const row = check(await this.sb.from('documents').insert({
       owner_type: 'family', owner_id: familyId, kind, storage_path: path,
-      is_sensitive: sensitive, file_name: file.name,
+      is_sensitive: sensitive, file_name: file.name, size_bytes: small.size,
     }).select('*').single())
     return { ...row, file_name: file.name }
   }
@@ -630,6 +633,26 @@ export class SupabaseRepo implements Repo {
   }
   async resources() {
     return check(await this.sb.rpc('resources_summary')) as ResourcesSummary
+  }
+
+  async storageUsage() {
+    return check(await this.sb.rpc('storage_usage')) as StorageUsage
+  }
+
+  async attachAidProof(dueId: string, file: File) {
+    const { file: small } = await compressImage(file)
+    const ext = (small.name.match(/\.([A-Za-z0-9]{1,8})$/)?.[1] ?? 'bin').toLowerCase()
+    const path = `aid/${dueId}/${crypto.randomUUID()}.${ext}`
+    check(await this.sb.storage.from('documents').upload(path, small, { contentType: small.type || undefined }))
+    check(await this.sb.rpc('attach_aid_proof', { p_due: dueId, p_path: path, p_name: file.name }))
+  }
+
+  async aidProofs(dueId: string) {
+    const rows = check(await this.sb.from('documents')
+      .select('id,owner_id,kind,file_name,size_bytes,storage_path,is_sensitive,created_at,created_by')
+      .eq('owner_type', 'aid_due').eq('owner_id', dueId).is('deleted_at', null)
+      .order('created_at', { ascending: false })) as DocumentRec[]
+    return rows.map((d) => ({ ...d, file_name: d.file_name || 'توثيق التسليم' }))
   }
 
   async monthReport(period: string) {

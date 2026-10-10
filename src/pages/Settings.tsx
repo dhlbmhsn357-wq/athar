@@ -1,18 +1,20 @@
 import { Plus } from 'lucide-react'
 import { useState } from 'react'
-import { Button, Field, Modal, PageHeader, Panel } from '../components/ui'
+import { Button, ErrorBox, Field, Loading, Modal, PageHeader, Panel } from '../components/ui'
 import { repo } from '../lib/db'
 import { useApp } from '../lib/store'
 import { areaSubtree } from '../lib/permissions'
 import type { Area, Category, Settings } from '../lib/types'
 import { DeleteButton, DeleteRecord } from '../components/DeleteRecord'
 import { useAction, useAsync } from '../lib/useAsync'
+import { fileSize } from '../lib/image'
 
 export default function SettingsPage() {
   return (
     <div className="mx-auto max-w-4xl space-y-6">
       <PageHeader title="الإعدادات" />
       <QuorumPanel />
+      <StoragePanel />
       <CategoriesPanel />
       <AreasPanel />
       {repo.mode === 'demo' && <DemoPanel />}
@@ -98,6 +100,42 @@ function QuorumPanel() {
         </Field>
         <Button kind="primary" busy={busy} onClick={save}>حفظ</Button>
       </div>
+    </Panel>
+  )
+}
+
+/**
+ * المساحة: الخطة المجانية فيها ١ جيجا للملفات. الصور بتتصغّر قبل الرفع
+ * فالرقم ده بيكفي آلاف الصور، بس الأحسن إنه يبقى قدام عين المدير.
+ */
+const FREE_LIMIT = 1024 * 1024 * 1024
+
+function StoragePanel() {
+  const { data, loading, error, reload } = useAsync(() => repo.storageUsage(), [])
+  if (loading && !data) return <Panel title="مساحة الملفات"><Loading rows={2} /></Panel>
+  if (error) return <Panel title="مساحة الملفات"><ErrorBox text={error} retry={reload} /></Panel>
+  const u = data!
+  const pct = Math.min(100, Math.round((u.bytes / FREE_LIMIT) * 100))
+
+  return (
+    <Panel title="مساحة الملفات" actions={<span className="text-sm text-ink-soft">{u.files.toLocaleString('ar-EG')} ملف</span>}>
+      <div className="mb-2 flex items-baseline justify-between">
+        <span className="num text-xl font-semibold">{fileSize(u.bytes)}</span>
+        <span className="text-sm text-ink-soft">من ١ جيجا في الخطة المجانية</span>
+      </div>
+      <div className="h-2 overflow-hidden rounded-full bg-mist">
+        <div className={`h-full rounded-full ${pct > 85 ? 'bg-bad' : pct > 60 ? 'bg-gold' : 'bg-ok'}`}
+          style={{ width: `${Math.max(2, pct)}%` }} />
+      </div>
+      <p className="mt-3 text-[13px] text-ink-soft">
+        الصور بتتصغّر لوحدها قبل الرفع (الضلع الأطول ١٦٠٠ بكسل) — صورة البطاقة بتبقى
+        حوالي ٢٠٠ كيلو بدل ٤ ميجا، والبطاقة لسه مقروءة. يعني المساحة دي بتكفي آلاف الصور.
+      </p>
+      {u.removed_bytes > 0 && (
+        <p className="mt-1 text-[13px] text-ink-faint">
+          وفيه {fileSize(u.removed_bytes)} لملفات اتشالت من الشاشات لكن لسه في التخزين.
+        </p>
+      )}
     </Panel>
   )
 }

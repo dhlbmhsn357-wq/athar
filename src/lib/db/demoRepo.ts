@@ -1,5 +1,6 @@
 import { needScore } from '../needScore'
 import { arNorm } from '../arabic'
+import { compressImage } from '../image'
 import { daysInMonth } from '../period'
 import { canEditFamily, canSeeFamily, hasRole, supervisedAreas, type FamilyAccess } from '../permissions'
 import type {
@@ -942,6 +943,17 @@ export class DemoRepo implements Repo {
         aid_type: p.aid_type, amount: p.amount, due_day: p.due_day, note: p.note ?? null,
         ...(p.start_period ? { start_date: `${p.start_period}-01` } : {}),
       })
+      // الاستحقاق اللي بقى قبل بداية الخطة ومحصلش فيه تسليم مالوش لازمة
+      const from = plan.start_date.slice(0, 7)
+      this.s.aidDues = this.s.aidDues.filter((d) =>
+        !(d.plan_id === plan.id && d.paid_amount === 0 && d.status !== 'delivered' && d.period < from))
+      // والمبلغ واليوم الجداد بيتظبطوا على اللي لسه ماتحركش
+      for (const d of this.s.aidDues) {
+        if (d.plan_id === plan.id && d.paid_amount === 0 && d.status === 'pending') {
+          d.amount = p.amount
+          d.due_date = this.aidDay(d.period, p.due_day)
+        }
+      }
       this.save()
       return plan.id
     }
@@ -1213,6 +1225,33 @@ export class DemoRepo implements Repo {
     }
   }
 
+  async storageUsage() {
+    const bytes = this.s.documents.reduce((t, d) => t + (d.size_bytes ?? 0), 0)
+    return { files: this.s.documents.length, bytes, removed_bytes: 0 }
+  }
+
+  /** النسخة التجريبية بتحفظ التوثيق على الجهاز زي باقي المستندات */
+  async attachAidProof(dueId: string, file: File) {
+    const { file: small } = await compressImage(file)
+    const data_url = await new Promise<string>((res, rej) => {
+      const r = new FileReader()
+      r.onload = () => res(String(r.result))
+      r.onerror = () => rej(new Error('مش قادر أقرا الملف'))
+      r.readAsDataURL(small)
+    })
+    this.s.documents.push({
+      id: `doc-${uid()}`, owner_type: 'aid_due', owner_id: dueId, kind: 'delivery_proof',
+      file_name: file.name, size_bytes: small.size, storage_path: file.name,
+      is_sensitive: false, created_at: nowISO(), created_by: this.me().id, data_url,
+    } as never)
+    this.save()
+  }
+
+  async aidProofs(dueId: string) {
+    await delay()
+    return this.s.documents.filter((d) => (d as { owner_type?: string }).owner_type === 'aid_due' && d.owner_id === dueId)
+  }
+
   async monthReport(period: string): Promise<MonthReport> {
     const inMonth = (iso: string | null | undefined) => !!iso && iso.slice(0, 7) === period
     const empty = { new: 0, researching: 0, pending_approval: 0, approved: 0, suspended: 0, closed: 0, rejected: 0 }
@@ -1268,11 +1307,11 @@ export class DemoRepo implements Repo {
         .map((s) => [s, fams.filter((f) => f.status === s).length])) as Record<FamilyStatus, number>
     const active = fams.filter((f) => f.status === 'approved')
     const by_category = this.s.categories
-      .map((c) => ({ name: c.name, count: active.filter((f) => f.category_ids.includes(c.id)).length }))
+      .map((c) => ({ id: c.id, name: c.name, count: active.filter((f) => f.category_ids.includes(c.id)).length }))
       .filter((x) => x.count > 0).sort((a, b) => b.count - a.count)
     const by_area = this.s.areas.filter((a) => a.parent_id)
-      .map((a) => ({ name: a.name, count: active.filter((f) => f.area_id === a.id).length }))
-      .sort((a, b) => b.count - a.count)
+      .map((a) => ({ id: a.id, name: a.name, count: active.filter((f) => f.area_id === a.id).length }))
+      .filter((x) => x.count > 0).sort((a, b) => b.count - a.count)
     const today = new Date().toISOString().slice(0, 10)
     const open = this.s.requests.filter((r) => r.status === 'open')
     return {

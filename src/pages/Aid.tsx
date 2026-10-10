@@ -1,4 +1,4 @@
-import { CheckCircle2, HandHeart, RefreshCw, Search, XCircle } from 'lucide-react'
+import { CheckCircle2, HandHeart, RefreshCw, Search, Upload, XCircle } from 'lucide-react'
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import {
@@ -12,6 +12,7 @@ import { useAction, useAsync } from '../lib/useAsync'
 import { monthOptions, thisMonth } from '../lib/period'
 import { periodLabel } from '../lib/whatsapp'
 import type { AidRow } from '../lib/types'
+import { compressImage, fileSize } from '../lib/image'
 
 /** حالة الاستحقاق بشكل مفهوم: متأخر = فات ميعاده ولسه ماتسلّمش */
 function dueState(r: AidRow, today: string) {
@@ -176,12 +177,25 @@ function DeliverModal({ row, onClose, onDone }: { row: AidRow; onClose: () => vo
   const rest = row.due.amount - row.due.paid_amount
   // الافتراضي إنه سلّم الباقي كله، وينفع يقلّله لو سلّم جزء
   const [amount, setAmount] = useState(rest)
+  // صورة توثيق اختيارية — إيصال أو صورة الاستلام
+  const [proof, setProof] = useState<File | null>(null)
+  const [small, setSmall] = useState<{ before: number; after: number } | null>(null)
+
+  const pick = async (file: File | null) => {
+    setProof(file)
+    setSmall(null)
+    if (!file) return
+    const r = await compressImage(file)
+    setProof(r.file)
+    setSmall({ before: r.before, after: r.after })
+  }
   const canPickOther = hasRole(me, 'admin', 'treasurer')
   // الموزّعين والمشرفين هم اللي بيسلّموا عادة
   const team = users.filter((u) => u.is_active && hasRole(u, 'admin', 'treasurer', 'distributor', 'supervisor'))
 
   const save = () => act(async () => {
     await repo.deliverAid(row.due.id, by, note.trim(), row.due.amount === 0 ? null : amount)
+    if (proof) await repo.attachAidProof(row.due.id, proof)
     onClose(); onDone()
   }, 'اتسجّل التسليم')
 
@@ -218,6 +232,20 @@ function DeliverModal({ row, onClose, onDone }: { row: AidRow; onClose: () => vo
 
         <Field label="ملاحظة" hint="مين استلم، أو أي حاجة تستحق تتسجّل">
           <input className="field" value={note} onChange={(e) => setNote(e.target.value)} />
+        </Field>
+
+        <Field label="توثيق (اختياري)" hint="صورة الإيصال أو الاستلام — بتتصغّر لوحدها قبل الرفع">
+          <label className="flex cursor-pointer items-center justify-center gap-2 rounded-lg border-2 border-dashed border-line px-3 py-4 text-center text-sm text-ink-soft hover:border-brand">
+            <Upload className="h-4 w-4" />
+            {proof ? proof.name : 'صوّر أو اختار صورة'}
+            <input type="file" accept="image/*" capture="environment" className="sr-only"
+              onChange={(e) => pick(e.target.files?.[0] ?? null)} />
+          </label>
+          {small && small.after < small.before && (
+            <p className="mt-1 text-xs text-ok">
+              اتصغّرت من {fileSize(small.before)} لـ {fileSize(small.after)}
+            </p>
+          )}
         </Field>
       </div>
     </Modal>

@@ -4,7 +4,7 @@ import type {
   Settings, Task, TaskStatus, Volunteer, VoteChoice,
   Donation, DonorInput, DonorRow, MonthReport, MonthSummary, PayMethod, Receipt,
   AidDue, AidPlan, AidPlanInput, AidRow, AidSummary, AidType,
-  ItemInput, ResourcesSummary, StockMove, StoreItem,
+  ItemInput, ResourcesSummary, StockMove, StoreItem, StorageUsage,
   DeletableEntity, DeletedRecord,
 } from '../types'
 
@@ -148,6 +148,12 @@ export interface Repo {
   cancelStockMove(moveId: string, reason: string): Promise<void>
   /** ملخص الموارد: فلوس وعيني */
   resources(): Promise<ResourcesSummary>
+  /** المساحة المستخدمة في التخزين */
+  storageUsage(): Promise<StorageUsage>
+  /** توثيق تسليم مساعدة بصورة */
+  attachAidProof(dueId: string, file: File): Promise<void>
+  /** مستندات مربوطة باستحقاق مساعدة */
+  aidProofs(dueId: string): Promise<DocumentRec[]>
 
   /** بيانات التقرير الشهري */
   monthReport(period: string): Promise<MonthReport>
