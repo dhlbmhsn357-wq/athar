@@ -43,6 +43,8 @@ export const can = {
   vote: (u: AppUser | null) => hasRole(u, 'committee'),
   seeCommittee: (u: AppUser | null) => hasRole(u, 'admin', 'committee', 'auditor', 'supervisor'),
   manageTasks: (u: AppUser | null) => hasRole(u, 'admin', 'supervisor'),
+  /** أي عضو في الفريق يقدر يسند مهمة لأي حد — المدير من ضمنهم */
+  assignTask: (u: AppUser | null) => !!u?.roles.length,
   manageVolunteers: (u: AppUser | null) => hasRole(u, 'admin', 'supervisor'),
   donors: (u: AppUser | null) => hasRole(u, 'admin', 'donor_officer', 'treasurer', 'auditor'),
   aid: (u: AppUser | null) => hasRole(u, 'admin', 'treasurer', 'distributor', 'auditor', 'committee'),

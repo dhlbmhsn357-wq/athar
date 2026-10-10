@@ -211,6 +211,12 @@ export interface DashboardStats {
   tasks_overdue: number
   my_open_tasks: number
   reviews_due: number
+  /** مساعدة فات ميعادها ولسه ماتسلّمتش */
+  aid_late: number
+  /** مساعدات الشهر اللي ميعادها لسه ما جاش */
+  aid_pending: number
+  /** حالات معتمدة مخصصّلهاش مساعدة */
+  aid_unplanned: number
 }
 
 export interface NewMember {
@@ -400,4 +406,6 @@ export interface AidPlanInput {
   due_day: number
   fund_id?: string | null
   note?: string | null
+  /** أول شهر تبدأ منه المساعدة — «2026-11» مثلًا */
+  start_period?: string
 }

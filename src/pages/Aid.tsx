@@ -323,7 +323,7 @@ export function FamilyAid({ familyId, status }: { familyId: string; status: stri
 
 function PlanModal({ familyId, plan, onClose, onDone }: {
   familyId: string
-  plan: { id: string; aid_type: string; amount: number; due_day: number; note: string | null } | null
+  plan: { id: string; aid_type: string; amount: number; due_day: number; note: string | null; start_date?: string } | null
   onClose: () => void
   onDone: () => void
 }) {
@@ -332,6 +332,8 @@ function PlanModal({ familyId, plan, onClose, onDone }: {
     aid_type: (plan?.aid_type ?? 'cash') as keyof typeof AID_TYPE_LABEL,
     amount: plan?.amount ?? 0,
     due_day: plan?.due_day ?? 1,
+    // المساعدة مش لازم تبدأ من الشهر ده — ممكن تتفق على الشهر الجاي
+    start_period: plan?.start_date?.slice(0, 7) ?? thisMonth(),
     note: plan?.note ?? '',
   })
   const up = (p: Partial<typeof f>) => setF((x) => ({ ...x, ...p }))
@@ -340,6 +342,7 @@ function PlanModal({ familyId, plan, onClose, onDone }: {
     await repo.saveAidPlan({
       id: plan?.id, family_id: familyId, aid_type: f.aid_type,
       amount: f.amount, due_day: f.due_day, note: f.note.trim() || null,
+      start_period: f.start_period,
     })
     onClose(); onDone()
   }, plan ? 'اتعدّلت المساعدة' : 'اتخصّصت المساعدة')
@@ -364,13 +367,21 @@ function PlanModal({ familyId, plan, onClose, onDone }: {
             onChange={(e) => up({ due_day: Math.min(31, Math.max(1, Number(e.target.value) || 1)) })} />
         </Field>
         <div className="md:col-span-3">
+          <Field label="تبدأ من شهر" hint="مش لازم الشهر ده — ممكن تبدأ من الشهر الجاي">
+            <select className="field" value={f.start_period} onChange={(e) => up({ start_period: e.target.value })}>
+              {monthOptions(f.start_period, 12, 12).map((m) => <option key={m} value={m}>{periodLabel(m)}</option>)}
+            </select>
+          </Field>
+        </div>
+        <div className="md:col-span-3">
           <Field label="ملاحظات" hint="تفاصيل المساعدة: كرتونة، دواء معيّن، مصاريف مدرسة…">
             <input className="field" value={f.note} onChange={(e) => up({ note: e.target.value })} />
           </Field>
         </div>
       </div>
       <p className="mt-3 text-xs text-ink-faint">
-        هيتولّد استحقاق كل شهر يوم {f.due_day.toLocaleString('ar-EG')}، وبيظهر في شاشة المساعدات عشان يتسلّم ويتسجّل مين سلّمه.
+        هيتولّد استحقاق كل شهر يوم {f.due_day.toLocaleString('ar-EG')} ابتداءً من {periodLabel(f.start_period)}،
+        وبيظهر في شاشة المساعدات عشان يتسلّم ويتسجّل مين سلّمه.
       </p>
     </Modal>
   )

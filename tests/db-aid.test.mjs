@@ -141,5 +141,32 @@ await as(1)
 await refuse('a plan with a delivered aid cannot be deleted',
   `select delete_record('aid_plan', '${plan.id}', 'تجربة')`)
 
+console.log('\n— البداية من شهر جاي')
+await as(2)
+await db.exec(`select save_aid_plan('${fam.id}', 'in_kind', 300, 1::smallint, null, 'كرتونة', null, '2027-09-01')`)
+const later = await rootOne(`select id, start_date from aid_plans where status = 'active'`)
+ok(later.start_date.toISOString().slice(0, 10) === '2027-09-01', `the plan starts on the month you picked (${later.start_date.toISOString().slice(0, 10)})`)
+await as(2)
+ok((await q(`select generate_aid_dues('2027-08') n`))[0].n === 0, 'no due is generated for a month before it starts')
+ok((await q(`select generate_aid_dues('2027-09') n`))[0].n === 1, 'and the first due lands on its own month')
+// البداية بتتظبط على أول الشهر مهما كتبت
+await allow('a mid-month start is snapped to the first of that month',
+  `select save_aid_plan('${fam.id}', 'in_kind', 300, 1::smallint, null, null, '${later.id}', '2027-11-17')`)
+const snapped = await rootOne(`select start_date from aid_plans where id = '${later.id}'`)
+ok(snapped.start_date.toISOString().slice(0, 10) === '2027-11-01', `snapped to ${snapped.start_date.toISOString().slice(0, 10)}`)
+
+console.log('\n— إسناد المهام')
+await as(4)
+await allow('any team member can assign a task',
+  `insert into tasks (title, assignee_id, assigned_by) values ('راجع الملف', '${U(1)}', '${U(4)}')`)
+const t = await rootOne(`select assignee_id, assigned_by from tasks where title = 'راجع الملف'`)
+ok(t.assignee_id === U(1), 'and the task can be assigned to the admin himself')
+await as(4)
+let faked = 0
+try { faked = (await db.query(`insert into tasks (title, assignee_id, assigned_by) values ('مزوّرة', '${U(1)}', '${U(2)}')`)).affectedRows } catch { faked = 0 }
+ok(!faked, 'but nobody can assign a task under someone else name')
+await as(1)
+ok((await q(`select 1 from tasks where title = 'راجع الملف'`)).length === 1, 'the admin sees the task assigned to him')
+
 console.log(bad ? `\n${bad} FAILED` : '\nALL PASSED')
 process.exit(bad ? 1 : 0)

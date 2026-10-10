@@ -66,7 +66,7 @@ export default function FamilyDetail() {
         {canDecide && f.status !== 'rejected' && <Button kind="danger" onClick={() => setModal('reject')}><XCircle className="h-4 w-4" /> رفض الحالة</Button>}
         {canResearch && <Button onClick={() => setModal('assessment')}><FileText className="h-4 w-4" /> تسجيل بحث ميداني</Button>}
         {canEdit && <Button onClick={() => nav(`/families/${f.id}/edit`)}><Pencil className="h-4 w-4" /> تعديل البيانات</Button>}
-        {can.manageTasks(u) && <Button onClick={() => setModal('task')}><Plus className="h-4 w-4" /> إسناد مهمة</Button>}
+        {can.assignTask(u) && <Button onClick={() => setModal('task')}><Plus className="h-4 w-4" /> إسناد مهمة</Button>}
         {canStatus && f.status !== 'pending_approval' && <Button kind="ghost" onClick={() => setModal('status')}>إيقاف / إنهاء</Button>}
         <Button kind="ghost" onClick={() => nav(`/reports?family=${f.id}`)}><FileText className="h-4 w-4" /> تقرير</Button>
         {hasRole(u, 'admin') && <Button kind="ghost" onClick={() => setModal('delete')}><Trash2 className="h-4 w-4" /> حذف</Button>}

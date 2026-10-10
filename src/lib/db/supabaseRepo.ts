@@ -559,6 +559,7 @@ export class SupabaseRepo implements Repo {
     return check(await this.sb.rpc('save_aid_plan', {
       p_family: p.family_id, p_type: p.aid_type, p_amount: p.amount,
       p_due_day: p.due_day, p_fund: p.fund_id ?? null, p_note: p.note ?? null, p_id: p.id ?? null,
+      p_start: p.start_period ? `${p.start_period}-01` : null,
     })) as string
   }
   async stopAidPlan(id: string, note: string) {

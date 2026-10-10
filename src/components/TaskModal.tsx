@@ -1,7 +1,6 @@
 import { useState } from 'react'
 import { repo } from '../lib/db'
 import { PRIORITY_LABEL, ROLE_LABEL, TASK_TYPE_LABEL } from '../lib/labels'
-import { hasRole } from '../lib/permissions'
 import { useApp } from '../lib/store'
 import type { Priority, Task, TaskType } from '../lib/types'
 import { useAction } from '../lib/useAsync'
@@ -17,7 +16,8 @@ export default function TaskModal({ open, onClose, onSaved, familyId, familyName
     priority: 'normal', family_id: familyId ?? null, assignee_id: null, due_at: null, details: null,
   })
   const up = (p: Partial<Task>) => setT((x) => ({ ...x, ...p }))
-  const team = users.filter((u) => u.is_active && hasRole(u, 'researcher', 'distributor', 'supervisor', 'donor_officer'))
+  // أي حد في الفريق ينفع تسند له، المدير من ضمنهم
+  const team = users.filter((u) => u.is_active && u.roles.length)
 
   const save = () => act(async () => {
     if (!t.title?.trim()) throw new Error('اكتب عنوان المهمة')

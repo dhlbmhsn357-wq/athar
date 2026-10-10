@@ -935,7 +935,10 @@ export class DemoRepo implements Repo {
     if (p.id) {
       const plan = this.s.aidPlans.find((x) => x.id === p.id)
       if (!plan) throw new Error('الخطة مش موجودة')
-      Object.assign(plan, { aid_type: p.aid_type, amount: p.amount, due_day: p.due_day, note: p.note ?? null })
+      Object.assign(plan, {
+        aid_type: p.aid_type, amount: p.amount, due_day: p.due_day, note: p.note ?? null,
+        ...(p.start_period ? { start_date: `${p.start_period}-01` } : {}),
+      })
       this.save()
       return plan.id
     }
@@ -946,7 +949,7 @@ export class DemoRepo implements Repo {
     this.s.aidPlans.push({
       id, family_id: p.family_id, aid_type: p.aid_type, amount: p.amount, due_day: p.due_day,
       fund_id: p.fund_id ?? null, note: p.note ?? null, status: 'active',
-      start_date: todayISO(), end_date: null,
+      start_date: `${p.start_period ?? todayISO().slice(0, 7)}-01`, end_date: null,
     })
     this.save()
     return id
@@ -973,6 +976,8 @@ export class DemoRepo implements Repo {
       const fam = this.s.families.find((f) => f.id === p.family_id)
       if (!fam || fam.status !== 'approved') continue
       if (this.s.aidDues.some((d) => d.plan_id === p.id && d.period === period)) continue
+      // الخطة مابتولّدش لشهر قبل بدايتها
+      if (p.start_date.slice(0, 7) > period) continue
       this.s.aidDues.push({
         id: `ad-${uid()}`, plan_id: p.id, family_id: p.family_id, period,
         due_date: this.aidDay(period, p.due_day), amount: p.amount,
@@ -1099,6 +1104,9 @@ export class DemoRepo implements Repo {
       tasks_overdue: this.s.tasks.filter((t) => (t.status === 'new' || t.status === 'in_progress') && t.due_at && t.due_at < today).length,
       my_open_tasks: this.s.tasks.filter((t) => t.assignee_id === u.id && (t.status === 'new' || t.status === 'in_progress')).length,
       reviews_due: active.filter((f) => f.next_review_at && f.next_review_at <= today).length,
+      aid_late: this.s.aidDues.filter((x) => x.status === 'pending' && x.due_date < today).length,
+      aid_pending: this.s.aidDues.filter((x) => x.status === 'pending' && x.due_date >= today).length,
+      aid_unplanned: active.filter((f) => !this.s.aidPlans.some((p) => p.family_id === f.id && p.status === 'active')).length,
     }
   }
 }

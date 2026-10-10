@@ -1,5 +1,5 @@
 import clsx from 'clsx'
-import { CalendarClock, ChevronLeft, ClipboardCheck, FileSearch, Gavel, Send, Sparkles, type LucideIcon } from 'lucide-react'
+import { CalendarClock, ChevronLeft, ClipboardCheck, FileSearch, Gavel, HandHeart, Send, Sparkles, type LucideIcon } from 'lucide-react'
 import { useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { Button, ErrorBox, Loading, Panel } from '../components/ui'
@@ -33,6 +33,8 @@ export default function Dashboard() {
   if (d.my_pending_votes) todo.push({ text: 'طلبات مستنية صوتك في اللجنة', to: '/committee', n: d.my_pending_votes, icon: Gavel })
   if (d.my_open_tasks) todo.push({ text: 'مهام مسندة لك', to: '/my-tasks', n: d.my_open_tasks, icon: ClipboardCheck })
   if (can.manageTasks(user) && d.tasks_overdue) todo.push({ text: 'مهام عدّى ميعادها', to: '/tasks', n: d.tasks_overdue, icon: CalendarClock })
+  if (can.aid(user) && d.aid_late) todo.push({ text: 'مساعدات فات ميعادها ولسه ماتسلّمتش', to: '/aid', n: d.aid_late, icon: HandHeart })
+  if (can.aid(user) && d.aid_unplanned) todo.push({ text: 'حالات معتمدة مخصصّلهاش مساعدة شهرية', to: '/families?status=approved', n: d.aid_unplanned, icon: HandHeart })
   if (can.seeAllFamilies(user) && d.by_status.new) todo.push({ text: 'حالات جديدة محتاجة بحث ميداني', to: '/families?status=new', n: d.by_status.new, icon: FileSearch })
   if (hasRole(user, 'admin', 'supervisor') && d.by_status.researching) todo.push({ text: 'حالات اتبحثت وجاهزة تترفع للجنة', to: '/families?status=researching', n: d.by_status.researching, icon: Send })
   if (hasRole(user, 'admin', 'supervisor') && d.reviews_due) todo.push({ text: 'حالات جه ميعاد إعادة تقييمها', to: '/families?status=approved', n: d.reviews_due, icon: CalendarClock })
