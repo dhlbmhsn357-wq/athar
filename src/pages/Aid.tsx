@@ -303,6 +303,30 @@ function CancelModal({ row, onClose, onDone }: { row: AidRow; onClose: () => voi
 }
 
 /** تبويب المساعدات جوه ملف الحالة */
+/** اللي الأسرة استلمته من المخزن — عيني، من سجل الحركة */
+function FamilyStock({ familyId }: { familyId: string }) {
+  const { data } = useAsync(() => repo.stockMoves({ family_id: familyId }), [familyId])
+  const rows = (data ?? []).filter((m) => m.direction === 'out')
+  if (!rows.length) return null
+  return (
+    <Panel className="lg:col-span-3" pad={false} title="استلمت من المخزن">
+      <ul className="divide-y divide-line text-sm">
+        {rows.map((m) => (
+          <li key={m.id} className={`flex flex-wrap items-center justify-between gap-2 px-5 py-3 ${m.cancelled ? 'opacity-60' : ''}`}>
+            <div className={`min-w-0 ${m.cancelled ? 'line-through' : ''}`}>
+              <span className="font-medium">{m.qty.toLocaleString('ar-EG', { maximumFractionDigits: 2 })} {m.unit} {m.item_name}</span>
+              <span className="block text-xs text-ink-faint">
+                {date(m.moved_on)} · سلّمها {m.created_by_name ?? '—'}{m.note ? ` — ${m.note}` : ''}
+              </span>
+            </div>
+            {m.cancelled ? <Chip tone="bad">ملغية</Chip> : m.est_value > 0 && <span className="num text-[13px] text-ink-soft">{money(m.est_value)}</span>}
+          </li>
+        ))}
+      </ul>
+    </Panel>
+  )
+}
+
 export function FamilyAid({ familyId, status }: { familyId: string; status: string }) {
   const user = useApp((s) => s.user)!
   const { data, loading, error, reload } = useAsync(() => repo.familyAid(familyId), [familyId])
@@ -394,6 +418,8 @@ export function FamilyAid({ familyId, status }: { familyId: string; status: stri
           </div>
         )}
       </Panel>
+
+      <FamilyStock familyId={familyId} />
 
       {editing && (
         <PlanModal familyId={familyId} plan={active ? plan ?? null : null}

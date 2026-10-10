@@ -4,13 +4,9 @@ import { Button, Loading, Modal } from './ui'
 import { repo } from '../lib/db'
 import { money } from '../lib/labels'
 import { useApp } from '../lib/store'
-import type { PayMethod } from '../lib/types'
 import { useAsync } from '../lib/useAsync'
-import { periodLabel } from '../lib/whatsapp'
+import { allocText, METHOD } from '../lib/money'
 
-const METHOD: Record<PayMethod, string> = {
-  cash: 'نقدي', instapay: 'إنستاباي', wallet: 'محفظة إلكترونية', bank: 'تحويل بنكي',
-}
 
 /** المبلغ بالحروف — الإيصال من غيرها ينفع يتعدّل بسهولة */
 function inWords(n: number): string {
@@ -29,8 +25,9 @@ function inWords(n: number): string {
   if (n <= 0) return 'صفر'
   const parts: string[] = []
   const millions = Math.floor(n / 1e6); const thousands = Math.floor((n % 1e6) / 1000); const rest = n % 1000
-  if (millions) parts.push(millions === 1 ? 'مليون' : millions === 2 ? 'مليونان' : `${under1000(millions)} مليون`)
-  if (thousands) parts.push(thousands === 1 ? 'ألف' : thousands === 2 ? 'ألفان' : `${under1000(thousands)} ألف`)
+  // من ٣ لـ ١٠ المعدود جمع: «خمسة آلاف»، ومن ١١ مفرد: «خمسة عشر ألف»
+  if (millions) parts.push(millions === 1 ? 'مليون' : millions === 2 ? 'مليونان' : `${under1000(millions)} ${millions <= 10 ? 'ملايين' : 'مليون'}`)
+  if (thousands) parts.push(thousands === 1 ? 'ألف' : thousands === 2 ? 'ألفان' : `${under1000(thousands)} ${thousands <= 10 ? 'آلاف' : 'ألف'}`)
   if (rest) parts.push(under1000(rest))
   return parts.join(' و')
 }
@@ -73,15 +70,17 @@ export default function ReceiptModal({ donationId, onClose }: { donationId: stri
           </div>
 
           {/* التفاصيل */}
-          <dl className="grid grid-cols-2 gap-x-6 px-6 py-5 text-sm">
+          <dl className="grid gap-x-6 px-6 py-5 text-sm sm:grid-cols-2">
             {([
               ['التاريخ', new Date(r.donation.received_at).toLocaleDateString('ar-EG', { day: 'numeric', month: 'long', year: 'numeric' })],
               ['طريقة الدفع', METHOD[r.donation.method]],
-              ['عن شهر', r.period ? periodLabel(r.period) : 'تبرع لمرة واحدة'],
+              ['البند', allocText(r.donation.amount, r.donation.allocations)],
+              ['الصندوق', r.donation.fund_name ?? '—'],
               ['استلمه', users.find((u) => u.id === r.received_by)?.full_name ?? '—'],
+              ...(r.donation.note ? [['ملاحظة', r.donation.note]] : []),
             ] as [string, string][]).map(([k, v]) => (
-              <div key={k} className="flex justify-between border-b border-line/70 py-2 last:border-0">
-                <dt className="text-ink-soft">{k}</dt><dd className="font-medium">{v}</dd>
+              <div key={k} className="flex justify-between gap-3 border-b border-line/70 py-2">
+                <dt className="shrink-0 text-ink-soft">{k}</dt><dd className="text-left font-medium">{v}</dd>
               </div>
             ))}
           </dl>

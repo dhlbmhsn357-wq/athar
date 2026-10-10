@@ -263,7 +263,8 @@ export interface Pledge {
   amount: number
   due_day: number
   money_type: MoneyType
-  start_date: string
+  /** أول شهر في التعهد (2026-11) */
+  start_period: string
   status: string
 }
 
@@ -279,12 +280,26 @@ export interface PledgeDue {
 
 export interface Donation {
   id: string
-  donor_id: string
+  /** فاضي = تبرع من حد مش متسجّل (source_name) */
+  donor_id: string | null
   amount: number
   method: PayMethod
   received_at: string
   receipt_no: number
   cancelled_reason: string | null
+  source_name?: string | null
+  note?: string | null
+  fund_name?: string | null
+  /** التحصيل اتحسب عن أنهي شهور — والباقي تبرع زيادة/لمرة واحدة */
+  allocations?: { period: string; amount: number }[]
+}
+
+export interface Fund { id: string; name: string; kind: string }
+
+/** كشف حساب متبرع: كل شهر عليه وكل دفعة */
+export interface DonorStatement {
+  dues: (PledgeDue & { pledge_active: boolean })[]
+  donations: Donation[]
 }
 
 /** صف شاشة المتبرعين: المتبرع + تعهده + استحقاق الشهر المختار */
@@ -292,13 +307,31 @@ export interface DonorRow {
   donor: Donor
   pledge: Pledge | null
   due: PledgeDue | null
+  /** كل الشهور اللي لسه عليها فلوس (متأخر، الحالي، مقدّم) */
+  open_dues: PledgeDue[]
+  /** الباقي عن الشهور اللي قبل الشهر المعروض */
+  arrears: number
+  /** اللي دفعه فعلًا في الشهر المعروض (كل الدفعات) */
+  month_paid: number
+  month_count: number
+  month_last_at: string | null
 }
 
 export interface MonthSummary {
   period: string
+  /** استحقاقات الشهر ده */
   expected: number
+  /** اللي اتدفع عنها (في أي وقت) */
   collected: number
+  /** كل اللي اتقبض فعلًا في الشهر ده = for_this_month + for_other_months + one_off */
+  received: number
+  for_this_month: number
+  /** اتقبض الشهر ده عن شهور تانية: متأخرات أو مقدّم */
+  for_other_months: number
+  /** تبرعات لمرة واحدة والزيادة عن الاستحقاق */
   one_off: number
+  /** الباقي عن الشهور اللي فاتت */
+  arrears: number
   donors_total: number
   dues_total: number
   dues_paid: number
@@ -317,6 +350,8 @@ export interface DonorInput {
   monthly: number
   due_day: number
   money_type: MoneyType
+  /** التعهد بيبدأ من أنهي شهر (2026-11) */
+  start_period?: string
 }
 
 /** إيصال جاهز للطباعة */
@@ -325,8 +360,24 @@ export interface Receipt {
   donor_name: string
   org_name: string
   received_by: string | null
-  period: string | null
 }
+
+/** حركة فلوس واحدة: داخل أو خارج، ومنين أو لمين */
+export interface MoneyMove {
+  id: string
+  dir: 'in' | 'out'
+  at_ts: string
+  amount: number
+  fund_name: string | null
+  party: string
+  detail: string
+  receipt_no: number | null
+  cancelled_reason: string | null
+  kind: string
+  family_id: string | null
+  note: string | null
+}
+export interface MoneyMoves { rows: MoneyMove[]; in_total: number; out_total: number }
 
 export interface MonthReport {
   period: string
@@ -439,15 +490,26 @@ export interface StoreItem {
 export interface StockMove {
   id: string
   item_id: string
+  item_name: string
+  unit: string
+  category: string | null
   qty: number
   direction: 'in' | 'out'
+  /** يوم الحركة الفعلي */
+  moved_on: string
   donor_id: string | null
+  donor_name: string | null
   source_name: string | null
   family_id: string | null
+  family_name: string | null
+  family_code: string | null
+  /** الصرف لجهة أو شخص مش أسرة مسجّلة */
+  recipient_name: string | null
   note: string | null
   est_value: number
   created_at: string
-  created_by: string | null
+  created_by_name: string | null
+  cancelled: boolean
 }
 
 export interface ItemInput {
@@ -461,9 +523,15 @@ export interface ItemInput {
 
 export interface ResourcesSummary {
   cash_total: number
-  funds: { name: string; kind: string; balance: number }[]
+  funds: { id: string; name: string; kind: string; balance: number }[]
   donated_total: number
   spent_total: number
+  /** مساعدات للأسر */
+  aid_total: number
+  /** مصروفات عامة */
+  expenses_total: number
+  /** فلوس من ناس مش متسجّلين كمتبرعين */
+  outside_total: number
   /** تبرعات مربوطة بتعهد شهري */
   regular_total: number
   /** تبرعات لمرة واحدة */

@@ -24,19 +24,65 @@ export interface DemoState {
   batches: import('../types').ImportBatch[]
   donors: import('../types').Donor[]
   pledges: import('../types').Pledge[]
-  dues: import('../types').PledgeDue[]
-  donations: import('../types').Donation[]
+  /** voided: اتلغى لأن التعهد اتوقف أو بدايته اتأخرت (مابيتمسحش) */
+  dues: (import('../types').PledgeDue & { voided?: boolean })[]
+  donations: DemoDonation[]
+  funds: import('../types').Fund[]
+  /** كل فلوس خرجت: مساعدة لأسرة أو مصروف عام */
+  disb: DemoDisb[]
   /** ربط التحصيل بالاستحقاق — عشان الإلغاء يرجّع المبلغ صح */
   allocations: { donation_id: string; due_id: string; amount: number }[]
   receiptSeq: number
   aidPlans: import('../types').AidPlan[]
   aidDues: import('../types').AidDue[]
   items: import('../types').ItemInput[]
-  moves: import('../types').StockMove[]
+  moves: DemoMove[]
   /** سلة المحذوفات: الصفوف نفسها محفوظة عشان الاسترجاع يرجّعها زي ما هي */
   trash: TrashEntry[]
   seq: number
 }
+
+export type DemoDonation = import('../types').Donation & { fund_id: string }
+
+export interface DemoDisb {
+  id: string
+  fund_id: string
+  amount: number
+  kind: 'monthly_aid' | 'expense'
+  family_id: string | null
+  aid_due_id: string | null
+  payee_name: string | null
+  purpose: string | null
+  note: string | null
+  paid_at: string
+  cancelled_reason: string | null
+}
+
+/** حركة مخزن زي ما بتتحفظ — الأسماء بتتجاب وقت القراءة */
+export interface DemoMove {
+  id: string
+  item_id: string
+  qty: number
+  direction: 'in' | 'out'
+  moved_on: string
+  donor_id: string | null
+  source_name: string | null
+  family_id: string | null
+  recipient_name: string | null
+  note: string | null
+  est_value: number
+  created_at: string
+  created_by: string | null
+  cancelled: boolean
+}
+
+/** نفس صناديق seed.sql */
+export const DEMO_FUNDS: import('../types').Fund[] = [
+  { id: 'fd-zakat', name: 'صندوق الزكاة', kind: 'zakat' },
+  { id: 'fd-sadaqa', name: 'الصدقات العامة', kind: 'sadaqa' },
+  { id: 'fd-orphan', name: 'كفالة الأيتام', kind: 'orphan' },
+  { id: 'fd-urgent', name: 'الحالات العاجلة', kind: 'urgent' },
+]
 
 export interface TrashEntry {
   entity: import('../types').DeletableEntity
@@ -287,6 +333,8 @@ export function buildDemoState(): DemoState {
   const donors: import('../types').Donor[] = []
   const pledges: import('../types').Pledge[] = []
   const dues: import('../types').PledgeDue[] = []
+  const donations: DemoDonation[] = []
+  const allocations: { donation_id: string; due_id: string; amount: number }[] = []
   DONOR_NAMES.forEach((name, i) => {
     const id = `dn-${i + 1}`
     donors.push({
@@ -299,7 +347,7 @@ export function buildDemoState(): DemoState {
     const dueDay = [1, 5, 10, 15, 28][i % 5]
     pledges.push({
       id: `pl-${i + 1}`, donor_id: id, amount, due_day: dueDay,
-      money_type: i % 3 === 0 ? 'zakat' : 'sadaqa', start_date: daysAgo(200).slice(0, 10), status: 'active',
+      money_type: i % 3 === 0 ? 'zakat' : 'sadaqa', start_period: nowMonth, status: 'active',
     })
     // استحقاق الشهر الحالي، وبعضهم متحصّل كامل أو جزئي
     const paid = i % 4 === 0 ? 0 : i % 4 === 1 ? amount : i % 4 === 2 ? Math.round(amount / 2) : amount
@@ -309,15 +357,25 @@ export function buildDemoState(): DemoState {
       expected_amount: amount, paid_amount: paid,
       status: paid >= amount ? 'paid' : paid > 0 ? 'partial' : 'pending',
     })
+    if (paid > 0) {
+      const did = `do-${i + 1}`
+      donations.push({
+        id: did, donor_id: id, amount: paid, method: 'cash', receipt_no: donations.length + 1,
+        received_at: `${nowMonth}-01T10:00:00.000Z`, cancelled_reason: null,
+        fund_id: i % 3 === 0 ? 'fd-zakat' : 'fd-sadaqa',
+      })
+      allocations.push({ donation_id: did, due_id: `du-${i + 1}`, amount: paid })
+    }
   })
 
   const settings: Settings = { quorum: { mode: 'count', normal: 3, urgent: 2 }, review_months: 6, org_name: 'جمعية البر والتقوى', approval_mode: 'committee' }
 
   return {
-    version: 7, session: null, passwords: Object.fromEntries(users.map((x) => [x.id, DEMO_PASSWORD])),
+    version: 8, session: null, passwords: Object.fromEntries(users.map((x) => [x.id, DEMO_PASSWORD])),
     areas, categories, users, settings, families, members, assessments,
     documents: [], history, requests, volunteers, tasks, batches: [], seq,
-    donors, pledges, dues, donations: [], allocations: [], receiptSeq: 0, aidPlans: [], aidDues: [], items: [], moves: [], trash: [],
+    donors, pledges, dues, donations, allocations, receiptSeq: donations.length, funds: DEMO_FUNDS, disb: [],
+    aidPlans: [], aidDues: [], items: [], moves: [], trash: [],
   }
 }
 
@@ -330,7 +388,8 @@ export function buildEmptyState(): DemoState {
   return {
     ...full, users: [], passwords: {}, families: [], members: [], assessments: [], documents: [],
     history: [], requests: [], volunteers: [], tasks: [], batches: [], seq: 0,
-    donors: [], pledges: [], dues: [], donations: [], allocations: [], receiptSeq: 0, aidPlans: [], aidDues: [], items: [], moves: [], trash: [],
+    donors: [], pledges: [], dues: [], donations: [], allocations: [], receiptSeq: 0, funds: DEMO_FUNDS, disb: [],
+    aidPlans: [], aidDues: [], items: [], moves: [], trash: [],
   }
 }
 
@@ -357,6 +416,9 @@ export function mergeSample(state: DemoState): DemoState {
     donors: [...state.donors, ...sample.donors],
     pledges: [...state.pledges, ...sample.pledges],
     dues: [...state.dues, ...sample.dues],
+    donations: [...state.donations, ...sample.donations.map((d) => ({ ...d, receipt_no: d.receipt_no + state.receiptSeq }))],
+    allocations: [...state.allocations, ...sample.allocations],
+    receiptSeq: state.receiptSeq + sample.receiptSeq,
     seq: Math.max(state.seq, sample.seq),
   }
 }

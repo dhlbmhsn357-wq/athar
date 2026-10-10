@@ -89,7 +89,9 @@ function MonthReport({ period }: { period: string }) {
           ['المستحق من المتبرعين', Math.round(s.expected)],
           ['المحصّل', Math.round(s.collected)],
           ['المتبقي', Math.round(outstanding)],
-          ['تبرعات لمرة واحدة', Math.round(s.one_off)],
+          ['تبرعات لمرة واحدة وزيادة', Math.round(s.one_off)],
+          ['اتقبض عن شهور تانية (متأخر أو مقدّم)', Math.round(s.for_other_months)],
+          ['إجمالي اللي اتقبض في الشهر', Math.round(s.received)],
           ['متبرعين متأخرين', s.late],
         ],
         sections: [
@@ -165,7 +167,7 @@ function MonthReport({ period }: { period: string }) {
           ]} />
           {s.one_off > 0 && (
             <p className="mt-3 text-sm text-ink-soft">
-              وكمان <b className="num">{money(s.one_off)}</b> تبرعات لمرة واحدة من غير تعهد شهري.
+              وكمان <b className="num">{money(s.one_off)}</b> تبرعات لمرة واحدة وزيادة عن التعهد (من ضمنها اللي من ناس مش متسجّلين)، وإجمالي اللي اتقبض فعلًا في الشهر <b className="num">{money(s.received)}</b>.
             </p>
           )}
         </Section>

@@ -7,7 +7,7 @@ import type {
   AppUser, ApprovalRequest, Area, Category, DashboardStats, DocumentRec, Duplicate, Family, FamilyFilter,
   FamilyFull, FamilyInput, FamilyStatus, ImportBatch, ImportResult, ImportRow, MemberUpdate, NewMember, Settings, Task,
   Volunteer, VoteChoice,
-  Donation, Donor, DonorInput, DonorRow, MonthReport, MonthSummary, Pledge, PledgeDue, Receipt,
+  Donation, DonorInput, DonorRow, MonthReport, MonthSummary, Pledge, PledgeDue, Receipt, Fund, MoneyMoves, DonorStatement,
   DeletableEntity, DeletedRecord,
   AidDue, AidPlan, AidPlanInput, AidRow, AidSummary, AidType,
   ItemInput, ResourcesSummary, StockMove, StoreItem, StorageUsage,
@@ -614,11 +614,10 @@ export class SupabaseRepo implements Repo {
       in_qty: Number(r.in_qty), out_qty: Number(r.out_qty),
     }))
   }
-  async itemMoves(itemId: string) {
-    const rows = check(await this.sb.from('stock_moves')
-      .select('id,item_id,qty,direction,donor_id,source_name,family_id,note,est_value,created_at,created_by')
-      .eq('item_id', itemId).is('deleted_at', null)
-      .order('created_at', { ascending: false }).limit(50)) as StockMove[]
+  async stockMoves(f: { item_id?: string; family_id?: string; period?: string }) {
+    const rows = check(await this.sb.rpc('stock_moves_list', {
+      p_item: f.item_id ?? null, p_family: f.family_id ?? null, p_period: f.period ?? null,
+    })) as StockMove[]
     return rows.map((m) => ({ ...m, qty: Number(m.qty), est_value: Number(m.est_value) }))
   }
   async saveItem(i: ItemInput) {
@@ -627,22 +626,31 @@ export class SupabaseRepo implements Repo {
       p_est_value: i.est_value, p_note: i.note ?? null, p_id: i.id ?? null,
     })) as string
   }
-  async stockIn(p: { item_id: string; qty: number; donor_id?: string | null; source?: string | null; note?: string | null; value?: number | null }) {
+  async stockIn(p: { item_id: string; qty: number; donor_id?: string | null; source?: string | null; note?: string | null; value?: number | null; on?: string | null }) {
     return check(await this.sb.rpc('stock_in', {
       p_item: p.item_id, p_qty: p.qty, p_donor: p.donor_id ?? null,
-      p_source: p.source ?? null, p_note: p.note ?? null, p_value: p.value ?? null,
+      p_source: p.source ?? null, p_note: p.note ?? null, p_value: p.value ?? null, p_on: p.on ?? null,
     })) as string
   }
-  async stockOut(p: { item_id: string; qty: number; family_id?: string | null; note?: string | null }) {
+  async stockOut(p: { item_id: string; qty: number; family_id?: string | null; recipient?: string | null; note?: string | null; on?: string | null }) {
     return check(await this.sb.rpc('stock_out', {
       p_item: p.item_id, p_qty: p.qty, p_family: p.family_id ?? null, p_note: p.note ?? null,
+      p_recipient: p.recipient ?? null, p_on: p.on ?? null,
     })) as string
   }
   async cancelStockMove(moveId: string, reason: string) {
     check(await this.sb.rpc('cancel_stock_move', { p_move: moveId, p_reason: reason }))
   }
   async resources() {
-    return check(await this.sb.rpc('resources_summary')) as ResourcesSummary
+    const r = check(await this.sb.rpc('resources_summary')) as ResourcesSummary
+    const n = (v: unknown) => Number(v ?? 0)
+    return {
+      ...r,
+      cash_total: n(r.cash_total), donated_total: n(r.donated_total), spent_total: n(r.spent_total),
+      aid_total: n(r.aid_total), expenses_total: n(r.expenses_total), outside_total: n(r.outside_total),
+      regular_total: n(r.regular_total), one_off_total: n(r.one_off_total), stock_value: n(r.stock_value),
+      funds: r.funds.map((x) => ({ ...x, balance: n(x.balance) })),
+    }
   }
 
   async storageUsage() {
@@ -677,63 +685,39 @@ export class SupabaseRepo implements Repo {
   }
 
   // ---------- المتبرعين والتحصيل ----------
-  /** المتبرع + تعهده + استحقاق الشهر المختار، في استعلامين */
+  /**
+   * الكشف من دالة واحدة في القاعدة. قبلها بنولّد استحقاقات الشهر الحالي
+   * وما قبله، فالمتبرع المنتظم عمره ما يفضل «من غير استحقاق»، وأي تحصيل
+   * يتسجّل له بيتحسب على الشهر صح.
+   */
   async listDonors(period: string, q?: string): Promise<DonorRow[]> {
-    let dq = this.sb.from('donors').select('id,name,phone,is_anonymous,created_at').is('deleted_at', null)
-    if (q?.trim()) {
-      const s = q.trim().replace(/[%,()*{}\\"'.]/g, ' ').trim()
-      const digits = s.replace(/\D/g, '')
-      const or: string[] = [`name.ilike.%${s}%`]
-      if (digits.length >= 3) or.push(`phone.ilike.%${digits}%`)
-      dq = dq.or(or.join(','))
+    await this.sb.rpc('ensure_pledge_dues')
+    type Raw = {
+      id: string; name: string; phone: string | null; notes: string | null; created_at: string
+      pledge: (Omit<Pledge, 'amount'> & { amount: number | string }) | null
+      due: PledgeDue | null; open_dues: PledgeDue[]
+      arrears: number | string; month_paid: number | string; month_count: number; month_last_at: string | null
     }
-    const donors = check(await dq.order('name').limit(500)) as (Donor & { is_anonymous: boolean })[]
-    if (!donors.length) return []
-
-    const pledges = check(await this.sb.from('pledges')
-      .select('id,donor_id,amount,due_day,money_type,start_date,status, pledge_dues(id,pledge_id,period,due_date,expected_amount,paid_amount,status)')
-      .is('deleted_at', null).eq('status', 'active')
-      .in('donor_id', donors.map((d) => d.id))) as (Pledge & { pledge_dues: PledgeDue[] })[]
-
-    return donors.map((donor) => {
-      const p = pledges.find((x) => x.donor_id === donor.id)
-      const { pledge_dues, ...pledge } = p ?? ({} as (typeof pledges)[number])
-      return {
-        donor: { ...donor, notes: null },
-        pledge: p ? { ...pledge, amount: Number(pledge.amount) } : null,
-        due: pledge_dues?.find((d) => d.period === period)
-          ? { ...pledge_dues.find((d) => d.period === period)!,
-              expected_amount: Number(pledge_dues.find((d) => d.period === period)!.expected_amount),
-              paid_amount: Number(pledge_dues.find((d) => d.period === period)!.paid_amount) }
-          : null,
-      }
-    })
+    const rows = check(await this.sb.rpc('donors_month', { p_period: period, p_q: q?.trim() || null })) as Raw[]
+    const dueNum = (d: PledgeDue): PledgeDue => ({ ...d, expected_amount: Number(d.expected_amount), paid_amount: Number(d.paid_amount) })
+    return rows.map((r) => ({
+      donor: { id: r.id, name: r.name, phone: r.phone, notes: r.notes, is_anonymous: false, created_at: r.created_at },
+      pledge: r.pledge ? { ...r.pledge, amount: Number(r.pledge.amount) } : null,
+      due: r.due ? dueNum(r.due) : null,
+      open_dues: (r.open_dues ?? []).map(dueNum),
+      arrears: Number(r.arrears),
+      month_paid: Number(r.month_paid),
+      month_count: r.month_count,
+      month_last_at: r.month_last_at,
+    }))
   }
 
   async saveDonor(d: DonorInput) {
-    const row = { name: d.name.trim(), phone: d.phone, is_anonymous: false }
-    let id = d.id
-    if (id) check(await this.sb.from('donors').update(row).eq('id', id))
-    else id = (check(await this.sb.from('donors').insert({ ...row }).select('id').single()) as { id: string }).id
-
-    // التعهد الشهري: واحد نشط لكل متبرع
-    const existing = check(await this.sb.from('pledges').select('id').eq('donor_id', id).eq('status', 'active').is('deleted_at', null)) as { id: string }[]
-    if (d.monthly > 0) {
-      const funds = check(await this.sb.from('funds').select('id,kind').is('deleted_at', null)) as { id: string; kind: string }[]
-      const fund_id = funds.find((f) => f.kind === d.money_type)?.id ?? funds[0]?.id ?? null
-      const p = { amount: d.monthly, frequency: 'monthly', due_day: d.due_day, money_type: d.money_type, fund_id }
-      if (existing.length) check(await this.sb.from('pledges').update(p).eq('id', existing[0].id))
-      else check(await this.sb.from('pledges').insert({ ...p, donor_id: id }))
-    } else if (existing.length) {
-      check(await this.sb.from('pledges').update({ status: 'stopped' }).eq('id', existing[0].id))
-    }
-
-    // استحقاق الشهر الحالي بيتولّد على طول، وإلا المتبرع الجديد يفضل
-    // ظاهر «من غير استحقاق» لحد ما حد يضغط زرار التوليد
-    if (d.monthly > 0) {
-      try { await this.sb.rpc('generate_month_dues', { p_period: new Date().toISOString().slice(0, 7) }) } catch { /* مش مشكلة لو اتولّد قبل كده */ }
-    }
-    return id!
+    return check(await this.sb.rpc('save_donor', {
+      p_name: d.name, p_phone: d.phone, p_notes: d.notes,
+      p_monthly: d.monthly > 0 ? d.monthly : 0, p_due_day: d.due_day, p_money_type: d.money_type,
+      p_start: d.start_period ?? null, p_id: d.id ?? null,
+    })) as string
   }
 
   async generateMonthDues(period: string) {
@@ -741,12 +725,19 @@ export class SupabaseRepo implements Repo {
   }
   async monthSummary(period: string) {
     const r = check(await this.sb.rpc('month_summary', { p_period: period })) as MonthSummary
-    return { ...r, expected: Number(r.expected), collected: Number(r.collected), one_off: Number(r.one_off) }
+    return {
+      ...r,
+      expected: Number(r.expected), collected: Number(r.collected), received: Number(r.received ?? 0),
+      for_this_month: Number(r.for_this_month ?? 0), for_other_months: Number(r.for_other_months ?? 0),
+      one_off: Number(r.one_off), arrears: Number(r.arrears ?? 0),
+    }
   }
   async recordDonation(d: Parameters<Repo['recordDonation']>[0]) {
     return check(await this.sb.rpc('record_donation', {
       p_donor: d.donor_id, p_amount: d.amount, p_method: d.method,
-      p_due: d.due_id ?? null, p_received_at: d.received_at ?? new Date().toISOString(),
+      p_received_at: d.received_at ?? new Date().toISOString(),
+      p_period: d.period ?? null, p_fund: d.fund_id ?? null,
+      p_source: d.source ?? null, p_note: d.note ?? null,
     })) as string
   }
   async cancelDonation(id: string, reason: string) {
@@ -755,39 +746,59 @@ export class SupabaseRepo implements Repo {
   async waiveDue(dueId: string, note: string) {
     check(await this.sb.rpc('waive_due', { p_due: dueId, p_note: note }))
   }
+  async unwaiveDue(dueId: string) {
+    check(await this.sb.rpc('unwaive_due', { p_due: dueId }))
+  }
+
+  private async donationRows(args: { p_period?: string; p_id?: string }) {
+    const rows = check(await this.sb.rpc('donation_rows', { p_period: args.p_period ?? null, p_id: args.p_id ?? null })) as
+      (Donation & { donor_name: string; received_by: string | null })[]
+    return rows.map((d) => ({
+      ...d, amount: Number(d.amount),
+      allocations: (d.allocations ?? []).map((a) => ({ ...a, amount: Number(a.amount) })),
+    }))
+  }
 
   async listDonations(period: string) {
-    const rows = check(await this.sb.from('donations')
-      .select('id,donor_id,amount,method,received_at,receipt_no,cancelled_reason, donors(name)')
-      .gte('received_at', `${period}-01T00:00:00`)
-      .lt('received_at', nextMonthISO(period))
-      .order('received_at', { ascending: false })) as unknown as (Donation & { donors: { name: string } | null })[]
-    return rows.map(({ donors, ...d }) => ({ ...d, amount: Number(d.amount), donor_name: donors?.name ?? '—' }))
+    return this.donationRows({ p_period: period })
   }
 
   async getReceipt(donationId: string): Promise<Receipt | null> {
-    const r = await this.sb.from('donations')
-      .select('id,donor_id,amount,method,received_at,receipt_no,cancelled_reason,received_by, donors(name), donation_allocations(pledge_dues(period))')
-      .eq('id', donationId).maybeSingle()
-    if (!r.data) return null
-    const row = r.data as unknown as Donation & {
-      received_by: string | null
-      donors: { name: string } | null
-      donation_allocations: { pledge_dues: { period: string } | null }[]
-    }
-    const { donors, donation_allocations, received_by, ...donation } = row
+    const [row] = await this.donationRows({ p_id: donationId })
+    if (!row) return null
+    const { donor_name, received_by, ...donation } = row
+    return { donation, donor_name, org_name: (await this.getSettings()).org_name, received_by }
+  }
+
+  async donorStatement(donorId: string) {
+    const r = check(await this.sb.rpc('donor_statement', { p_donor: donorId })) as DonorStatement
     return {
-      donation: { ...donation, amount: Number(donation.amount) },
-      donor_name: donors?.name ?? '—',
-      org_name: (await this.getSettings()).org_name,
-      received_by,
-      period: donation_allocations?.[0]?.pledge_dues?.period ?? null,
+      dues: r.dues.map((d) => ({ ...d, expected_amount: Number(d.expected_amount), paid_amount: Number(d.paid_amount) })),
+      donations: r.donations.map((d) => ({
+        ...d, donor_id: donorId, amount: Number(d.amount),
+        allocations: (d.allocations ?? []).map((a) => ({ ...a, amount: Number(a.amount) })),
+      })),
+    }
+  }
+
+  async listFunds() {
+    return check(await this.sb.from('funds').select('id,name,kind').is('deleted_at', null).order('created_at')) as Fund[]
+  }
+  async recordExpense(e: Parameters<Repo['recordExpense']>[0]) {
+    return check(await this.sb.rpc('record_expense', {
+      p_fund: e.fund_id, p_amount: e.amount, p_purpose: e.purpose, p_payee: e.payee ?? null,
+      p_paid_at: e.paid_at ?? new Date().toISOString(), p_note: e.note ?? null,
+    })) as string
+  }
+  async cancelExpense(id: string, reason: string) {
+    check(await this.sb.rpc('cancel_expense', { p_id: id, p_reason: reason }))
+  }
+  async moneyMoves(period: string) {
+    const r = check(await this.sb.rpc('money_moves', { p_period: period })) as MoneyMoves
+    return {
+      rows: r.rows.map((x) => ({ ...x, amount: Number(x.amount) })),
+      in_total: Number(r.in_total), out_total: Number(r.out_total),
     }
   }
 }
 
-/** أول يوم في الشهر اللي بعده — لحصر استعلام الشهر */
-function nextMonthISO(period: string) {
-  const [y, m] = period.split('-').map(Number)
-  return m === 12 ? `${y + 1}-01-01T00:00:00` : `${y}-${String(m + 1).padStart(2, '0')}-01T00:00:00`
-}

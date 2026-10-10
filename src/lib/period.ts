@@ -30,3 +30,23 @@ export function monthOptions(selected?: string, back = 36, fwd = 12): string[] {
   if (selected && !list.includes(selected)) list.push(selected)
   return [...new Set(list)].sort().reverse()
 }
+
+/** النهارده «2026-10-10» بتوقيت الجهاز — مش toISOString لنفس السبب */
+export const today = () => {
+  const d = new Date()
+  return `${ym(d)}-${pad(d.getDate())}`
+}
+
+/** الشهر بعد n شهور (أو قبل لو سالب) */
+export const addMonths = (period: string, n: number) => {
+  const [y, m] = period.split('-').map(Number)
+  return ym(new Date(y, m - 1 + n, 1))
+}
+
+/**
+ * اليوم بتوقيت القاهرة لأي لحظة — نفس اللي القاعدة بتعمله، عشان التبرع
+ * اللي اتسجّل الساعة ١ بالليل أول الشهر يتحسب على الشهر الجديد.
+ */
+const CAIRO = new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Cairo', year: 'numeric', month: '2-digit', day: '2-digit' })
+export const cairoDate = (iso: string) => CAIRO.format(new Date(iso))
+export const cairoPeriod = (iso: string) => cairoDate(iso).slice(0, 7)

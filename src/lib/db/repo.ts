@@ -4,7 +4,7 @@ import type {
   Settings, Task, TaskStatus, Volunteer, VoteChoice,
   Donation, DonorInput, DonorRow, MonthReport, MonthSummary, PayMethod, Receipt,
   AidDue, AidPlan, AidPlanInput, AidRow, AidSummary, AidType,
-  ItemInput, ResourcesSummary, StockMove, StoreItem, StorageUsage,
+  ItemInput, ResourcesSummary, StockMove, StoreItem, StorageUsage, Fund, MoneyMoves, DonorStatement,
   DeletableEntity, DeletedRecord,
 } from '../types'
 
@@ -90,16 +90,34 @@ export interface Repo {
   listImportBatches(): Promise<ImportBatch[]>
 
   // المتبرعين والتحصيل (المرحلة ٢)
+  /** الكشف: بيولّد استحقاقات الشهر الحالي وما قبله لوحده قبل ما يعرض */
   listDonors(period: string, q?: string): Promise<DonorRow[]>
   saveDonor(d: DonorInput): Promise<string>
   /** يولّد استحقاقات الشهر للتعهدات النشطة — تتنادى أكتر من مرة من غير تكرار */
   generateMonthDues(period: string): Promise<number>
   monthSummary(period: string): Promise<MonthSummary>
-  recordDonation(d: { donor_id: string; amount: number; method: PayMethod; due_id?: string | null; received_at?: string }): Promise<string>
+  /**
+   * period: الدفعة عن أنهي شهر (متأخر/حالي/مقدّم) — فاضي = تبرع زيادة أو لمرة واحدة.
+   * donor_id فاضي = حد مش متسجّل، ولازم source.
+   */
+  recordDonation(d: {
+    donor_id: string | null; amount: number; method: PayMethod
+    period?: string | null; received_at?: string; fund_id?: string | null
+    source?: string | null; note?: string | null
+  }): Promise<string>
   cancelDonation(id: string, reason: string): Promise<void>
   waiveDue(dueId: string, note: string): Promise<void>
+  unwaiveDue(dueId: string): Promise<void>
   listDonations(period: string): Promise<(Donation & { donor_name: string })[]>
   getReceipt(donationId: string): Promise<Receipt | null>
+  /** كل الشهور اللي على المتبرع وكل دفعة دفعها */
+  donorStatement(donorId: string): Promise<DonorStatement>
+  listFunds(): Promise<Fund[]>
+  /** مصروف عام (مش مساعدة أسرة) — بيخصم من الصندوق */
+  recordExpense(e: { fund_id: string; amount: number; purpose: string; payee?: string | null; paid_at?: string; note?: string | null }): Promise<string>
+  cancelExpense(id: string, reason: string): Promise<void>
+  /** كل اللي دخل وخرج في شهر، ومنين ولمين */
+  moneyMoves(period: string): Promise<MoneyMoves>
 
   // المساعدات الشهرية (المرحلة ٣)
   /** استحقاقات الشهر لكل الأسر، مع خطتها وبياناتها */
@@ -140,13 +158,13 @@ export interface Repo {
   // المخزن والموارد (المرحلة ٤)
   /** الأصناف وأرصدتها في المخزن */
   listStock(): Promise<StoreItem[]>
-  /** حركة صنف واحد: جه منين وراح لمين */
-  itemMoves(itemId: string): Promise<StockMove[]>
+  /** سجل الحركة بالأسماء: لصنف، أو لأسرة، أو لشهر — والملغي متعلّم مش مخفي */
+  stockMoves(f: { item_id?: string; family_id?: string; period?: string }): Promise<StockMove[]>
   saveItem(i: ItemInput): Promise<string>
   /** استلام تبرع عيني — المصدر متبرع مسجّل أو اسم مكتوب */
-  stockIn(p: { item_id: string; qty: number; donor_id?: string | null; source?: string | null; note?: string | null; value?: number | null }): Promise<string>
-  /** صرف من المخزن لأسرة */
-  stockOut(p: { item_id: string; qty: number; family_id?: string | null; note?: string | null }): Promise<string>
+  stockIn(p: { item_id: string; qty: number; donor_id?: string | null; source?: string | null; note?: string | null; value?: number | null; on?: string | null }): Promise<string>
+  /** صرف من المخزن — لأسرة مسجّلة أو لجهة/شخص بالاسم، واحد منهم لازم */
+  stockOut(p: { item_id: string; qty: number; family_id?: string | null; recipient?: string | null; note?: string | null; on?: string | null }): Promise<string>
   cancelStockMove(moveId: string, reason: string): Promise<void>
   /** ملخص الموارد: فلوس وعيني */
   resources(): Promise<ResourcesSummary>

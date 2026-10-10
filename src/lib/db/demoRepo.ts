@@ -1,7 +1,7 @@
 import { needScore } from '../needScore'
 import { arNorm } from '../arabic'
 import { compressImage } from '../image'
-import { daysInMonth } from '../period'
+import { addMonths, cairoDate, cairoPeriod, daysInMonth, thisMonth, today } from '../period'
 import { canEditFamily, canSeeFamily, hasRole, supervisedAreas, type FamilyAccess } from '../permissions'
 import type {
   AppUser, ApprovalRequest, Area, DashboardStats, DocumentRec, Duplicate, Family, FamilyFilter, FamilyFull,
@@ -10,10 +10,11 @@ import type {
   DeletableEntity, DeletedRecord,
   AidPlanInput, AidRow, AidSummary, AidType,
   ItemInput, ResourcesSummary, StoreItem,
+  DonorStatement, MoneyMove, Pledge, PledgeDue, StockMove,
 } from '../types'
 import { normalizeUsername, passwordError, usernameError } from '../accounts'
 import type { MemberUpdate, NewMember } from '../types'
-import { buildEmptyState, mergeSample, type DemoState } from './demoSeed'
+import { buildEmptyState, DEMO_FUNDS, mergeSample, type DemoDonation, type DemoState } from './demoSeed'
 import type { Repo } from './repo'
 
 const KEY = 'athar-demo-v2'
@@ -27,7 +28,7 @@ function load(): DemoState {
     const raw = localStorage.getItem(KEY)
     if (raw) {
       const s = JSON.parse(raw) as DemoState
-      if (s.version >= 2 && s.version <= 7) return migrate(s)
+      if (s.version >= 2 && s.version <= 8) return migrate(s)
     }
   } catch { /* storage unavailable: fall back to fresh state */ }
   return buildEmptyState()
@@ -38,18 +39,47 @@ function load(): DemoState {
  * أي بيانات موجودة. (٣ المتبرعين، ٤ المحذوفات، ٥ طريقة الاعتماد، ٦ المساعدات.)
  */
 function migrate(s: DemoState): DemoState {
+  // ٨: التعهد بقى بشهر بداية، والتبرعات بصندوق، والمساعدات بتكتب صرف،
+  // والمخزن بيوم الحركة واللي اتصرفله، والملغي بيفضل متعلّم
+  type Old = { start_date?: string }
+  // زي 0025: البداية = أقدم شهر اتولّد فعلًا، وإلا الشهر الحالي — مانخترعش متأخرات
+  const firstDue = (pid: string) => (s.dues ?? []).filter((d) => d.pledge_id === pid).map((d) => d.period).sort()[0]
+  const pledges = (s.pledges ?? []).map((p) => {
+    if (p.start_period) return p
+    const old = ((p as Old).start_date ?? '').slice(0, 7)
+    return { ...p, start_period: firstDue(p.id) ?? (old > thisMonth() ? old : thisMonth()) }
+  })
+  const funds = s.funds?.length ? s.funds : DEMO_FUNDS
+  const fundOf = (kind: string) => funds.find((x) => x.kind === kind)?.id ?? funds[1].id
+  const donations = (s.donations ?? []).map((d) => {
+    const alloc = (s.allocations ?? []).find((a) => a.donation_id === d.id)
+    const due = alloc && (s.dues ?? []).find((x) => x.id === alloc.due_id)
+    const pl = due && pledges.find((p) => p.id === due.pledge_id)
+    return { ...d, fund_id: d.fund_id ?? fundOf(pl?.money_type ?? 'sadaqa') }
+  })
+  const disb = s.disb ?? (s.aidDues ?? []).filter((d) => d.paid_amount > 0).map((d) => ({
+    id: `ds-${d.id}`, fund_id: fundOf('sadaqa'), amount: d.paid_amount, kind: 'monthly_aid' as const,
+    family_id: d.family_id, aid_due_id: d.id, payee_name: null, purpose: null, note: null,
+    paid_at: d.delivered_at ?? new Date().toISOString(), cancelled_reason: null,
+  }))
+  type OldMove = { moved_on?: string; recipient_name?: string | null; cancelled?: boolean; created_by?: string | null }
+  const moves = (s.moves ?? []).map((m) => ({
+    ...m,
+    moved_on: (m as OldMove).moved_on ?? m.created_at.slice(0, 10),
+    recipient_name: (m as OldMove).recipient_name ?? null,
+    cancelled: (m as OldMove).cancelled ?? false,
+    created_by: (m as OldMove).created_by ?? null,
+  }))
   return {
     ...s,
-    version: 7,
+    version: 8,
+    pledges, donations, funds, disb, moves,
     trash: s.trash ?? [],
     items: s.items ?? [],
-    moves: s.moves ?? [],
     aidPlans: s.aidPlans ?? [],
     aidDues: s.aidDues ?? [],
     donors: s.donors ?? [],
-    pledges: s.pledges ?? [],
     dues: s.dues ?? [],
-    donations: s.donations ?? [],
     allocations: s.allocations ?? [],
     receiptSeq: s.receiptSeq ?? 0,
     settings: { ...s.settings, org_name: s.settings?.org_name ?? 'الجمعية الخيرية', approval_mode: s.settings?.approval_mode ?? 'committee' },
@@ -450,6 +480,14 @@ export class DemoRepo implements Repo {
         this.s.areas = take('areas', this.s.areas, (x) => x.id === id)
         break
       }
+      case 'item': {
+        const it = this.s.items.find((x) => x.id === id)
+        if (!it) throw new Error('الصنف مش موجود')
+        if (this.stockOf(id) > 0) throw new Error('لسه فيه كمية في المخزن — اصرفها الأول')
+        label = `صنف — ${it.name}`
+        this.s.items = take('items', this.s.items, (x) => x.id === id)
+        break
+      }
       case 'document': {
         const d = this.s.documents.find((x) => x.id === id)
         if (!d) throw new Error('المستند مش موجود')
@@ -748,61 +786,126 @@ export class DemoRepo implements Repo {
 
   // ---------- لوحة التحكم ----------
   // ---------- المتبرعين والتحصيل ----------
+  // نفس منطق 0025 في القاعدة: الاستحقاق بيتولّد لوحده، والتعهد المتوقف
+  // بيلغي استحقاقاته الفاضية، والتحصيل بيتحسب عن شهر محدد أو زيادة.
   private canMoney() { return hasRole(this.me(), 'admin', 'treasurer') }
   private canDonors() { return hasRole(this.me(), 'admin', 'donor_officer') }
+  private activePledge(donorId: string) {
+    return this.s.pledges.find((p) => p.donor_id === donorId && p.status === 'active') ?? null
+  }
+  /** الاستحقاقات اللي ليها تعهد موجود (المحذوف بيتشال مع المتبرع) ومش ملغية */
+  private liveDues() {
+    const ids = new Set(this.s.pledges.map((p) => p.id))
+    return this.s.dues.filter((d) => !d.voided && ids.has(d.pledge_id))
+  }
+  private fundFor(kind: string) {
+    return this.s.funds.find((f) => f.kind === kind)?.id ?? this.s.funds.find((f) => f.kind === 'sadaqa')!.id
+  }
+  private dueStatus(paid: number, expected: number): PledgeDue['status'] {
+    return paid >= expected ? 'paid' : paid > 0 ? 'partial' : 'pending'
+  }
+
+  /** يولّد كل شهر من بداية التعهد لحد upto — ولو ملغي وفاضي بيرجّعه */
+  private ensureDues(upto: string, only?: Pledge, from?: string) {
+    let n = 0
+    for (const p of only ? [only] : this.s.pledges.filter((x) => x.status === 'active')) {
+      let m = from && from > p.start_period ? from : p.start_period
+      while (m <= upto) {
+        const due_date = `${m}-${String(Math.min(p.due_day || 1, daysInMonth(m))).padStart(2, '0')}`
+        const ex = this.s.dues.find((d) => d.pledge_id === p.id && d.period === m)
+        if (!ex) {
+          this.s.dues.push({ id: `du-${uid()}`, pledge_id: p.id, period: m, due_date, expected_amount: p.amount, paid_amount: 0, status: 'pending' })
+          n++
+        } else if (ex.voided && ex.paid_amount === 0) {
+          Object.assign(ex, { voided: false, status: 'pending', expected_amount: p.amount, due_date })
+          n++
+        }
+        m = addMonths(m, 1)
+      }
+    }
+    return n
+  }
+
+  /** زي trigger pledge_sync: التعهد اتغيّر، استحقاقاته تتظبط */
+  private syncPledge(p: Pledge) {
+    const cur = thisMonth()
+    for (const d of this.s.dues.filter((x) => x.pledge_id === p.id && !x.voided)) {
+      if (p.status !== 'active') {
+        if (d.period >= cur && d.paid_amount === 0 && d.status === 'pending') d.voided = true
+        continue
+      }
+      if (d.period < p.start_period && d.paid_amount === 0 && d.status === 'pending') { d.voided = true; continue }
+      if (d.period >= cur) {
+        d.expected_amount = p.amount
+        d.due_date = `${d.period}-${String(Math.min(p.due_day || 1, daysInMonth(d.period))).padStart(2, '0')}`
+        if (d.status !== 'waived') d.status = this.dueStatus(d.paid_amount, p.amount)
+      }
+    }
+  }
 
   async listDonors(period: string, q?: string): Promise<DonorRow[]> {
     await delay()
     if (!hasRole(this.me(), 'admin', 'donor_officer', 'treasurer', 'auditor')) {
       throw new Error('المتبرعين لمسؤول المتبرعين والخزينة')
     }
+    if (hasRole(this.me(), 'admin', 'donor_officer', 'treasurer') && this.ensureDues(thisMonth())) this.save()
     const raw = (q ?? '').trim()
     const name = arNorm(raw)
     const digits = raw.replace(/\D/g, '')
+    const dues = this.liveDues()
     return this.s.donors
       .filter((d) => !raw
         || (!!name && arNorm(d.name).includes(name))
         || (digits.length >= 3 && (d.phone ?? '').includes(digits)))
       .map((donor) => {
-        const pledge = this.s.pledges.find((p) => p.donor_id === donor.id && p.status === 'active') ?? null
-        const due = pledge ? this.s.dues.find((x) => x.pledge_id === pledge.id && x.period === period) ?? null : null
-        return { donor, pledge, due }
+        const pledge = this.activePledge(donor.id)
+        const mine = pledge ? dues.filter((x) => x.pledge_id === pledge.id) : []
+        const open = mine.filter((x) => x.status === 'pending' || x.status === 'partial').sort((a, b) => a.period.localeCompare(b.period))
+        const paidNow = this.s.donations.filter((x) => x.donor_id === donor.id && !x.cancelled_reason && cairoPeriod(x.received_at) === period)
+        return {
+          donor, pledge,
+          due: mine.find((x) => x.period === period) ?? null,
+          open_dues: open,
+          arrears: open.filter((x) => x.period < period).reduce((t, x) => t + x.expected_amount - x.paid_amount, 0),
+          month_paid: paidNow.reduce((t, x) => t + x.amount, 0),
+          month_count: paidNow.length,
+          month_last_at: paidNow.map((x) => x.received_at).sort().pop() ?? null,
+        }
       })
       .sort((a, b) => a.donor.name.localeCompare(b.donor.name, 'ar'))
   }
 
   async saveDonor(d: DonorInput) {
     if (!this.canDonors()) throw new Error('إدارة المتبرعين لمسؤول المتبرعين أو المدير')
-    if (!d.name.trim()) throw new Error('اكتب اسم المتبرع')
+    const nm = d.name.trim()
+    if (nm.length < 2) throw new Error('اكتب اسم المتبرع')
     let id = d.id
     if (id) {
-      const donor = this.s.donors.find((x) => x.id === id)!
-      Object.assign(donor, { name: d.name.trim(), phone: d.phone, notes: d.notes })
+      const donor = this.s.donors.find((x) => x.id === id)
+      if (!donor) throw new Error('المتبرع مش موجود')
+      Object.assign(donor, { name: nm, phone: d.phone?.trim() || null, notes: d.notes?.trim() || null })
     } else {
       id = `dn-${uid()}`
-      this.s.donors.push({ id, name: d.name.trim(), phone: d.phone, is_anonymous: false, notes: d.notes, created_at: nowISO() })
+      this.s.donors.push({ id, name: nm, phone: d.phone?.trim() || null, is_anonymous: false, notes: d.notes?.trim() || null, created_at: nowISO() })
     }
-    const existing = this.s.pledges.find((p) => p.donor_id === id && p.status === 'active')
+    const existing = this.activePledge(id)
     if (d.monthly > 0) {
-      if (existing) Object.assign(existing, { amount: d.monthly, due_day: d.due_day, money_type: d.money_type })
+      if (d.due_day < 1 || d.due_day > 31) throw new Error('يوم الاستحقاق من ١ لـ ٣١')
+      const start = d.start_period ?? thisMonth()
+      if (existing && this.s.dues.some((x) => x.pledge_id === existing.id && !x.voided && x.paid_amount > 0 && x.period < start)) {
+        throw new Error(`فيه تحصيل متسجّل عن شهر قبل ${start}، فالبداية مينفعش تتأخر عنه`)
+      }
+      let p = existing
+      if (p) Object.assign(p, { amount: d.monthly, due_day: d.due_day, money_type: d.money_type, start_period: start })
       else {
-        this.s.pledges.push({
-          id: `pl-${uid()}`, donor_id: id, amount: d.monthly, due_day: d.due_day,
-          money_type: d.money_type, start_date: nowISO().slice(0, 10), status: 'active',
-        })
+        p = { id: `pl-${uid()}`, donor_id: id, amount: d.monthly, due_day: d.due_day, money_type: d.money_type, start_period: start, status: 'active' }
+        this.s.pledges.push(p)
       }
-    } else if (existing) existing.status = 'stopped'
-    // استحقاق الشهر الحالي بيتولّد على طول زي الإنتاج
-    if (d.monthly > 0) {
-      const period = todayISO().slice(0, 7)
-      for (const p of this.s.pledges.filter((x) => x.donor_id === id && x.status === 'active')) {
-        if (this.s.dues.some((x) => x.pledge_id === p.id && x.period === period)) continue
-        this.s.dues.push({
-          id: `du-${uid()}`, pledge_id: p.id, period,
-          due_date: `${period}-${String(Math.min(p.due_day || 1, daysInMonth(period))).padStart(2, '0')}`,
-          expected_amount: p.amount, paid_amount: 0, status: 'pending',
-        })
-      }
+      this.syncPledge(p)
+      this.ensureDues(thisMonth(), p)
+    } else if (existing) {
+      existing.status = 'stopped'
+      this.syncPledge(existing)
     }
     this.save()
     return id
@@ -813,55 +916,83 @@ export class DemoRepo implements Repo {
       throw new Error('توليد الاستحقاقات لمسؤول المتبرعين أو الخزينة')
     }
     let n = 0
-    for (const p of this.s.pledges.filter((x) => x.status === 'active')) {
-      if (this.s.dues.some((d) => d.pledge_id === p.id && d.period === period)) continue
-      this.s.dues.push({
-        id: `du-${uid()}`, pledge_id: p.id, period,
-        due_date: `${period}-${String(Math.min(p.due_day || 1, daysInMonth(period))).padStart(2, '0')}`,
-        expected_amount: p.amount, paid_amount: 0, status: 'pending',
-      })
-      n++
+    for (const p of this.s.pledges.filter((x) => x.status === 'active' && x.start_period <= period)) {
+      n += this.ensureDues(period, p, period)
     }
     this.save()
     return n
   }
 
   async monthSummary(period: string): Promise<MonthSummary> {
-    const dues = this.s.dues.filter((d) => d.period === period)
-    const today = todayISO()
-    const oneOff = this.s.donations.filter((d) => !d.cancelled_reason && d.received_at.slice(0, 7) === period
-      && !this.s.allocations.some((a) => a.donation_id === d.id))
+    const dues = this.liveDues()
+    const cur = dues.filter((d) => d.period === period)
+    const dons = this.s.donations.filter((d) => !d.cancelled_reason && cairoPeriod(d.received_at) === period)
+    const ids = new Set(dons.map((d) => d.id))
+    const alloc = this.s.allocations.filter((a) => ids.has(a.donation_id))
+      .map((a) => ({ amount: a.amount, period: this.s.dues.find((d) => d.id === a.due_id)?.period ?? '' }))
+    const sum = <T>(xs: T[], f: (x: T) => number) => xs.reduce((t, x) => t + f(x), 0)
+    const received = sum(dons, (d) => d.amount)
+    const day = today()
     return {
       period,
-      expected: dues.filter((d) => d.status !== 'waived').reduce((a, d) => a + d.expected_amount, 0),
-      collected: dues.reduce((a, d) => a + d.paid_amount, 0),
-      one_off: oneOff.reduce((a, d) => a + d.amount, 0),
+      expected: sum(cur.filter((d) => d.status !== 'waived'), (d) => d.expected_amount),
+      collected: sum(cur, (d) => d.paid_amount),
+      received,
+      for_this_month: sum(alloc.filter((a) => a.period === period), (a) => a.amount),
+      for_other_months: sum(alloc.filter((a) => a.period !== period), (a) => a.amount),
+      one_off: received - sum(alloc, (a) => a.amount),
+      arrears: sum(dues.filter((d) => d.period < period && (d.status === 'pending' || d.status === 'partial')),
+        (d) => d.expected_amount - d.paid_amount),
       donors_total: this.s.donors.length,
-      dues_total: dues.length,
-      dues_paid: dues.filter((d) => d.status === 'paid').length,
-      dues_partial: dues.filter((d) => d.status === 'partial').length,
-      dues_pending: dues.filter((d) => d.status === 'pending').length,
-      dues_waived: dues.filter((d) => d.status === 'waived').length,
-      late: dues.filter((d) => (d.status === 'pending' || d.status === 'partial') && d.due_date < today).length,
+      dues_total: cur.length,
+      dues_paid: cur.filter((d) => d.status === 'paid').length,
+      dues_partial: cur.filter((d) => d.status === 'partial').length,
+      dues_pending: cur.filter((d) => d.status === 'pending').length,
+      dues_waived: cur.filter((d) => d.status === 'waived').length,
+      late: cur.filter((d) => (d.status === 'pending' || d.status === 'partial') && d.due_date < day).length,
     }
   }
 
   async recordDonation(input: Parameters<Repo['recordDonation']>[0]) {
     if (!this.canMoney()) throw new Error('تسجيل التحصيل لأمين الصندوق أو المدير')
     if (!(input.amount > 0)) throw new Error('المبلغ لازم يكون أكبر من صفر')
-    const due = input.due_id ? this.s.dues.find((d) => d.id === input.due_id) : undefined
-    if (input.due_id && !due) throw new Error('الاستحقاق مش موجود')
-    if (due?.status === 'paid') throw new Error('الاستحقاق ده متحصّل بالكامل')
+    const at = input.received_at ?? nowISO()
+    if (cairoDate(at) > today()) throw new Error('تاريخ التحصيل مايصحّش يكون بعد النهارده')
+    if (!input.donor_id) {
+      if (!(input.source ?? '').trim()) throw new Error('اكتب مين اتبرع — متبرع مسجّل أو اسم')
+      if (input.period) throw new Error('الاستحقاق الشهري للمتبرعين المسجّلين بس')
+    } else if (!this.s.donors.some((x) => x.id === input.donor_id)) throw new Error('المتبرع مش موجود')
+
+    let due: DemoState['dues'][number] | undefined
+    let pledge: Pledge | null = null
+    if (input.period) {
+      pledge = this.activePledge(input.donor_id!)
+      if (!pledge) throw new Error('المتبرع ده مالوش تعهد شهري — سجّلها تبرع لمرة واحدة')
+      if (input.period < pledge.start_period) throw new Error(`التعهد بيبدأ من ${pledge.start_period} — مينفعش تدفع عن شهر قبله`)
+      this.ensureDues(input.period, pledge, input.period)
+      const pid = pledge.id
+      due = this.s.dues.find((d) => d.pledge_id === pid && d.period === input.period)
+      if (!due) throw new Error(`مفيش استحقاق للتعهد ده عن شهر ${input.period}`)
+      if (due.voided) throw new Error('الاستحقاق ده اتلغى مع إيقاف التعهد')
+      if (due.status === 'paid') throw new Error('الاستحقاق ده متحصّل بالكامل')
+    }
+    if (input.fund_id && !this.s.funds.some((f) => f.id === input.fund_id)) throw new Error('الصندوق مش موجود')
+
     const id = `do-${uid()}`
     this.s.receiptSeq++
     this.s.donations.push({
-      id, donor_id: input.donor_id, amount: input.amount, method: input.method,
-      received_at: input.received_at ?? nowISO(), receipt_no: this.s.receiptSeq, cancelled_reason: null,
+      id, donor_id: input.donor_id ?? null, amount: input.amount, method: input.method,
+      received_at: at, receipt_no: this.s.receiptSeq, cancelled_reason: null,
+      source_name: input.donor_id ? null : input.source!.trim(), note: input.note?.trim() || null,
+      fund_id: pledge && due ? this.fundFor(pledge.money_type) : input.fund_id ?? this.fundFor('sadaqa'),
     })
     if (due) {
-      this.s.allocations.push({ donation_id: id, due_id: due.id, amount: input.amount })
-      due.paid_amount += input.amount
-      due.status = due.paid_amount >= due.expected_amount ? 'paid' : 'partial'
+      const alloc = Math.min(input.amount, Math.max(0, due.expected_amount - due.paid_amount))
+      if (alloc > 0) {
+        this.s.allocations.push({ donation_id: id, due_id: due.id, amount: alloc })
+        due.paid_amount += alloc
+        due.status = this.dueStatus(due.paid_amount, due.expected_amount)
+      }
     }
     this.save()
     return id
@@ -878,7 +1009,9 @@ export class DemoRepo implements Repo {
       const due = this.s.dues.find((d) => d.id === a.due_id)
       if (!due) continue
       due.paid_amount = Math.max(0, due.paid_amount - a.amount)
-      due.status = due.paid_amount <= 0 ? 'pending' : due.paid_amount >= due.expected_amount ? 'paid' : 'partial'
+      due.status = due.paid_amount <= 0 ? 'pending' : this.dueStatus(due.paid_amount, due.expected_amount)
+      const p = this.s.pledges.find((x) => x.id === due.pledge_id)
+      if (due.paid_amount === 0 && due.period >= thisMonth() && (!p || p.status !== 'active')) due.voided = true
     }
     this.save()
   }
@@ -888,11 +1021,32 @@ export class DemoRepo implements Repo {
       throw new Error('الإعفاء لمسؤول المتبرعين أو الخزينة')
     }
     if (!note.trim()) throw new Error('اكتب سبب الإعفاء')
-    const due = this.s.dues.find((d) => d.id === dueId)
+    const due = this.s.dues.find((d) => d.id === dueId && !d.voided)
     if (!due) throw new Error('الاستحقاق مش موجود')
     if (due.paid_amount > 0) throw new Error('الاستحقاق ده متحصّل منه جزء — الغي التحصيل الأول')
     due.status = 'waived'
     this.save()
+  }
+
+  async unwaiveDue(dueId: string) {
+    if (!hasRole(this.me(), 'admin', 'donor_officer', 'treasurer')) throw new Error('الإعفاء لمسؤول المتبرعين أو الخزينة')
+    const due = this.s.dues.find((d) => d.id === dueId && d.status === 'waived' && !d.voided)
+    if (!due) throw new Error('الشهر ده مش معفى')
+    due.status = 'pending'
+    this.save()
+  }
+
+  private donationRow(d: DemoDonation) {
+    const trashed = this.s.trash.flatMap((t) => (t.rows.donors ?? []) as { id: string; name: string }[])
+    return {
+      ...d,
+      donor_name: this.s.donors.find((x) => x.id === d.donor_id)?.name
+        ?? trashed.find((x) => x.id === d.donor_id)?.name ?? d.source_name ?? '—',
+      fund_name: this.s.funds.find((f) => f.id === d.fund_id)?.name ?? null,
+      allocations: this.s.allocations.filter((a) => a.donation_id === d.id)
+        .map((a) => ({ period: this.s.dues.find((x) => x.id === a.due_id)?.period ?? '', amount: a.amount }))
+        .sort((a, b) => a.period.localeCompare(b.period)),
+    }
   }
 
   async listDonations(period: string) {
@@ -900,21 +1054,88 @@ export class DemoRepo implements Repo {
       throw new Error('سجل التحصيل للخزينة')
     }
     return this.s.donations
-      .filter((d) => d.received_at.slice(0, 7) === period)
-      .sort((a, b) => b.received_at.localeCompare(a.received_at))
-      .map((d) => ({ ...d, donor_name: this.s.donors.find((x) => x.id === d.donor_id)?.name ?? '—' }))
+      .filter((d) => cairoPeriod(d.received_at) === period)
+      .sort((a, b) => b.received_at.localeCompare(a.received_at) || b.receipt_no - a.receipt_no)
+      .map((d) => this.donationRow(d))
   }
 
   async getReceipt(donationId: string): Promise<Receipt | null> {
-    const donation = this.s.donations.find((d) => d.id === donationId)
-    if (!donation) return null
-    const alloc = this.s.allocations.find((a) => a.donation_id === donationId)
+    const d = this.s.donations.find((x) => x.id === donationId)
+    if (!d) return null
+    const { donor_name, ...donation } = this.donationRow(d)
+    return { donation, donor_name, org_name: this.s.settings.org_name, received_by: this.s.session }
+  }
+
+  async donorStatement(donorId: string): Promise<DonorStatement> {
+    await delay()
+    if (!hasRole(this.me(), 'admin', 'donor_officer', 'treasurer', 'auditor')) return { dues: [], donations: [] }
+    const pledges = this.s.pledges.filter((p) => p.donor_id === donorId)
     return {
-      donation,
-      donor_name: this.s.donors.find((x) => x.id === donation.donor_id)?.name ?? '—',
-      org_name: this.s.settings.org_name,
-      received_by: this.s.session,
-      period: alloc ? this.s.dues.find((d) => d.id === alloc.due_id)?.period ?? null : null,
+      dues: this.liveDues().filter((d) => pledges.some((p) => p.id === d.pledge_id))
+        .map((d) => ({ ...d, pledge_active: pledges.find((p) => p.id === d.pledge_id)?.status === 'active' }))
+        .sort((a, b) => b.period.localeCompare(a.period)),
+      donations: this.s.donations.filter((d) => d.donor_id === donorId)
+        .sort((a, b) => b.received_at.localeCompare(a.received_at))
+        .map((d) => this.donationRow(d)),
+    }
+  }
+
+  async listFunds() { return this.s.funds }
+
+  async recordExpense(e: Parameters<Repo['recordExpense']>[0]) {
+    if (!this.canMoney()) throw new Error('المصروفات للمدير أو أمين الصندوق')
+    if (!(e.amount > 0)) throw new Error('المبلغ لازم يكون أكبر من صفر')
+    if (!e.purpose.trim()) throw new Error('اكتب الفلوس اتصرفت في إيه')
+    if (!this.s.funds.some((f) => f.id === e.fund_id)) throw new Error('اختار الصندوق اللي هيتصرف منه')
+    const at = e.paid_at ?? nowISO()
+    if (cairoDate(at) > today()) throw new Error('تاريخ الصرف مايصحّش يكون بعد النهارده')
+    const id = `ex-${uid()}`
+    this.s.disb.push({
+      id, fund_id: e.fund_id, amount: e.amount, kind: 'expense', family_id: null, aid_due_id: null,
+      payee_name: e.payee?.trim() || null, purpose: e.purpose.trim(), note: e.note?.trim() || null,
+      paid_at: at, cancelled_reason: null,
+    })
+    this.save()
+    return id
+  }
+
+  async cancelExpense(id: string, reason: string) {
+    if (!this.canMoney()) throw new Error('إلغاء المصروف للمدير أو أمين الصندوق')
+    if (!reason.trim()) throw new Error('اكتب سبب الإلغاء')
+    const x = this.s.disb.find((d) => d.id === id && d.kind === 'expense' && !d.cancelled_reason)
+    if (!x) throw new Error('المصروف مش موجود أو ملغي بالفعل')
+    x.cancelled_reason = reason.trim()
+    this.save()
+  }
+
+  async moneyMoves(period: string) {
+    await delay()
+    if (!hasRole(this.me(), 'admin', 'treasurer', 'auditor')) return { rows: [], in_total: 0, out_total: 0 }
+    const rows: MoneyMove[] = [
+      ...this.s.donations.filter((d) => cairoPeriod(d.received_at) === period).map((d): MoneyMove => {
+        const r = this.donationRow(d)
+        return {
+          id: d.id, dir: 'in', at_ts: d.received_at, amount: d.amount, fund_name: r.fund_name,
+          party: r.donor_name, detail: r.allocations.length ? 'تحصيل تعهد' : 'تبرع',
+          receipt_no: d.receipt_no, cancelled_reason: d.cancelled_reason, kind: 'donation', family_id: null, note: d.note ?? null,
+        }
+      }),
+      ...this.s.disb.filter((x) => cairoPeriod(x.paid_at) === period).map((x): MoneyMove => {
+        const due = x.aid_due_id ? this.s.aidDues.find((a) => a.id === x.aid_due_id) : undefined
+        return {
+          id: x.id, dir: 'out', at_ts: x.paid_at, amount: x.amount,
+          fund_name: this.s.funds.find((f) => f.id === x.fund_id)?.name ?? null,
+          party: this.s.families.find((f) => f.id === x.family_id)?.head_name ?? x.payee_name ?? '—',
+          detail: x.kind === 'expense' ? x.purpose ?? 'مصروف' : due ? `مساعدة ${due.period}` : 'مساعدة',
+          receipt_no: null, cancelled_reason: x.cancelled_reason, kind: x.kind, family_id: x.family_id, note: x.note,
+        }
+      }),
+    ].sort((a, b) => b.at_ts.localeCompare(a.at_ts))
+    const live = rows.filter((r) => !r.cancelled_reason)
+    return {
+      rows,
+      in_total: live.filter((r) => r.dir === 'in').reduce((t, r) => t + r.amount, 0),
+      out_total: live.filter((r) => r.dir === 'out').reduce((t, r) => t + r.amount, 0),
     }
   }
 
@@ -1050,6 +1271,12 @@ export class DemoRepo implements Repo {
       if (pay > rest) throw new Error(`المبلغ أكبر من المتبقي (${rest})`)
       d.paid_amount += pay
       d.status = d.paid_amount >= d.amount ? 'delivered' : 'pending'
+      const plan = this.s.aidPlans.find((x) => x.id === d.plan_id)
+      this.s.disb.push({
+        id: `ds-${uid()}`, fund_id: plan?.fund_id ?? this.fundFor('sadaqa'), amount: pay, kind: 'monthly_aid',
+        family_id: d.family_id, aid_due_id: d.id, payee_name: null, purpose: null, note: null,
+        paid_at: nowISO(), cancelled_reason: null,
+      })
     }
     d.delivered_at = nowISO()
     d.delivered_by = who
@@ -1063,6 +1290,7 @@ export class DemoRepo implements Repo {
     const d = this.s.aidDues.find((x) => x.id === dueId)
     if (!d) throw new Error('الاستحقاق مش موجود')
     if (d.paid_amount === 0 && d.status !== 'delivered') throw new Error('مفيش تسليم مسجّل عشان يتلغي')
+    for (const x of this.s.disb.filter((y) => y.aid_due_id === d.id && !y.cancelled_reason)) x.cancelled_reason = reason.trim()
     d.paid_amount = 0
     d.status = 'pending'
     d.delivered_at = null
@@ -1126,29 +1354,50 @@ export class DemoRepo implements Repo {
   }
 
   // ---------- المخزن والموارد ----------
-  private stockOf(itemId: string) {
-    return this.s.moves.filter((m) => m.item_id === itemId)
+  private stockOf(itemId: string, except?: string) {
+    return this.s.moves.filter((m) => m.item_id === itemId && !m.cancelled && m.id !== except)
       .reduce((t, m) => t + (m.direction === 'in' ? m.qty : -m.qty), 0)
   }
 
   async listStock(): Promise<StoreItem[]> {
     await delay()
     return this.s.items.map((i) => {
-      const mine = this.s.moves.filter((m) => m.item_id === i.id)
+      const mine = this.s.moves.filter((m) => m.item_id === i.id && !m.cancelled)
       const sum = (dir: 'in' | 'out') => mine.filter((m) => m.direction === dir).reduce((t, m) => t + m.qty, 0)
       return {
         id: i.id!, name: i.name, unit: i.unit, category: i.category ?? null,
         est_value: i.est_value, qty: sum('in') - sum('out'),
         in_qty: sum('in'), out_qty: sum('out'),
-        last_move: mine.length ? mine[mine.length - 1].created_at : null,
+        last_move: mine.map((m) => m.created_at).sort().pop() ?? null,
       }
     }).sort((a, b) => a.name.localeCompare(b.name, 'ar'))
   }
 
-  async itemMoves(itemId: string) {
+  async stockMoves(f: { item_id?: string; family_id?: string; period?: string }): Promise<StockMove[]> {
     await delay()
-    return this.s.moves.filter((m) => m.item_id === itemId)
-      .sort((a, b) => b.created_at.localeCompare(a.created_at)).slice(0, 50)
+    const me = this.me()
+    const storeRole = hasRole(me, 'admin', 'treasurer', 'auditor', 'distributor', 'supervisor')
+    if (!storeRole) {
+      const fam = f.family_id && !f.item_id ? this.s.families.find((x) => x.id === f.family_id) : undefined
+      if (!fam || !canSeeFamily(me, fam, this.s.areas, this.access(me))) return []
+    }
+    const trashed = this.s.trash.flatMap((t) => (t.rows.donors ?? []) as { id: string; name: string }[])
+    return this.s.moves
+      .filter((m) => (!f.item_id || m.item_id === f.item_id) && (!f.family_id || m.family_id === f.family_id)
+        && (!f.period || m.moved_on.slice(0, 7) === f.period))
+      .sort((a, b) => b.moved_on.localeCompare(a.moved_on) || b.created_at.localeCompare(a.created_at))
+      .slice(0, 300)
+      .map((m) => {
+        const it = this.s.items.find((x) => x.id === m.item_id)
+        const fam = m.family_id ? this.s.families.find((x) => x.id === m.family_id) : undefined
+        return {
+          ...m,
+          item_name: it?.name ?? '—', unit: it?.unit ?? '', category: it?.category ?? null,
+          donor_name: m.donor_id ? this.s.donors.find((x) => x.id === m.donor_id)?.name ?? trashed.find((x) => x.id === m.donor_id)?.name ?? null : null,
+          family_name: fam?.head_name ?? null, family_code: fam?.code ?? null,
+          created_by_name: this.s.users.find((u) => u.id === m.created_by)?.full_name ?? null,
+        }
+      })
   }
 
   async saveItem(i: ItemInput) {
@@ -1164,51 +1413,57 @@ export class DemoRepo implements Repo {
     if (i.id) {
       const it = this.s.items.find((x) => x.id === i.id)
       if (!it) throw new Error('الصنف مش موجود')
-      Object.assign(it, { name: nm, unit: i.unit || 'قطعة', category: i.category ?? null, est_value: i.est_value, note: i.note ?? null })
+      Object.assign(it, { name: nm, unit: i.unit || 'قطعة', category: i.category?.trim() || null, est_value: i.est_value, note: i.note ?? null })
       this.save()
       return it.id!
     }
     const id = `it-${uid()}`
-    this.s.items.push({ id, name: nm, unit: i.unit || 'قطعة', category: i.category ?? null, est_value: i.est_value, note: i.note ?? null })
+    this.s.items.push({ id, name: nm, unit: i.unit || 'قطعة', category: i.category?.trim() || null, est_value: i.est_value, note: i.note ?? null })
     this.save()
     return id
   }
 
-  async stockIn(p: { item_id: string; qty: number; donor_id?: string | null; source?: string | null; note?: string | null; value?: number | null }) {
+  async stockIn(p: { item_id: string; qty: number; donor_id?: string | null; source?: string | null; note?: string | null; value?: number | null; on?: string | null }) {
     if (!hasRole(this.me(), 'admin', 'treasurer', 'distributor')) {
       throw new Error('الاستلام للمدير أو أمين الصندوق أو الموزّع')
     }
     const it = this.s.items.find((x) => x.id === p.item_id)
     if (!it) throw new Error('الصنف مش موجود')
-    if (p.qty <= 0) throw new Error('الكمية لازم تكون أكبر من صفر')
+    if (!(p.qty > 0)) throw new Error('الكمية لازم تكون أكبر من صفر')
+    if ((p.value ?? 0) < 0) throw new Error('القيمة مايصحّش تكون بالسالب')
     if (!p.donor_id && !(p.source ?? '').trim()) throw new Error('اكتب مين تبرع بيها — متبرع مسجّل أو اسم')
+    if (p.on && p.on > today()) throw new Error('تاريخ الاستلام مايصحّش يكون بعد النهارده')
     const id = `mv-${uid()}`
     this.s.moves.push({
-      id, item_id: p.item_id, qty: p.qty, direction: 'in',
-      donor_id: p.donor_id ?? null, source_name: (p.source ?? '').trim() || null,
-      family_id: null, note: p.note?.trim() || null,
+      id, item_id: p.item_id, qty: p.qty, direction: 'in', moved_on: p.on || today(),
+      donor_id: p.donor_id ?? null, source_name: p.donor_id ? null : (p.source ?? '').trim() || null,
+      family_id: null, recipient_name: null, note: p.note?.trim() || null,
       est_value: p.value ?? it.est_value * p.qty,
-      created_at: nowISO(), created_by: this.me().id,
+      created_at: nowISO(), created_by: this.me().id, cancelled: false,
     })
     this.save()
     return id
   }
 
-  async stockOut(p: { item_id: string; qty: number; family_id?: string | null; note?: string | null }) {
+  async stockOut(p: { item_id: string; qty: number; family_id?: string | null; recipient?: string | null; note?: string | null; on?: string | null }) {
     if (!hasRole(this.me(), 'admin', 'treasurer', 'distributor')) {
       throw new Error('الصرف من المخزن للمدير أو أمين الصندوق أو الموزّع')
     }
     const it = this.s.items.find((x) => x.id === p.item_id)
     if (!it) throw new Error('الصنف مش موجود')
-    if (p.qty <= 0) throw new Error('الكمية لازم تكون أكبر من صفر')
+    if (!(p.qty > 0)) throw new Error('الكمية لازم تكون أكبر من صفر')
+    if (!p.family_id && !(p.recipient ?? '').trim()) throw new Error('اكتب الصرف راح لمين — أسرة مسجّلة أو اسم الجهة/الشخص')
+    if (p.family_id && !this.s.families.some((x) => x.id === p.family_id)) throw new Error('الحالة مش موجودة')
+    if (p.on && p.on > today()) throw new Error('تاريخ الصرف مايصحّش يكون بعد النهارده')
     const have = this.stockOf(p.item_id)
-    if (p.qty > have) throw new Error(`المتاح في المخزن ${have} ${it.unit} بس`)
+    if (p.qty > have) throw new Error(`المتاح في المخزن ${have.toLocaleString('ar-EG')} ${it.unit} بس`)
     const id = `mv-${uid()}`
     this.s.moves.push({
-      id, item_id: p.item_id, qty: p.qty, direction: 'out',
+      id, item_id: p.item_id, qty: p.qty, direction: 'out', moved_on: p.on || today(),
       donor_id: null, source_name: null, family_id: p.family_id ?? null,
-      note: p.note?.trim() || null, est_value: 0,
-      created_at: nowISO(), created_by: this.me().id,
+      recipient_name: p.family_id ? null : p.recipient!.trim(),
+      note: p.note?.trim() || null, est_value: Math.round(it.est_value * p.qty * 100) / 100,
+      created_at: nowISO(), created_by: this.me().id, cancelled: false,
     })
     this.save()
     return id
@@ -1217,36 +1472,56 @@ export class DemoRepo implements Repo {
   async cancelStockMove(moveId: string, reason: string) {
     if (!hasRole(this.me(), 'admin', 'treasurer')) throw new Error('إلغاء حركة المخزن للمدير أو أمين الصندوق')
     if (!reason.trim()) throw new Error('اكتب سبب الإلغاء')
-    const m = this.s.moves.find((x) => x.id === moveId)
+    const m = this.s.moves.find((x) => x.id === moveId && !x.cancelled)
     if (!m) throw new Error('الحركة مش موجودة')
-    if (m.direction === 'in') {
-      const after = this.stockOf(m.item_id) - m.qty
-      if (after < 0) throw new Error('الكمية دي اتصرفت خلاص — مينفعش تلغي استلامها')
+    if (m.direction === 'in' && this.stockOf(m.item_id, m.id) < 0) {
+      throw new Error('الكمية دي اتصرفت خلاص — مينفعش تلغي استلامها')
     }
-    this.s.moves = this.s.moves.filter((x) => x.id !== moveId)
+    m.cancelled = true
+    m.note = `${m.note ? `${m.note} · ` : ''}اتلغت: ${reason.trim()}`
     this.save()
+  }
+
+  /** رصيد كل صندوق: اللي دخل ناقص اللي خرج (الملغي مش محسوب) */
+  private fundBalances() {
+    return this.s.funds.map((f) => ({
+      ...f,
+      balance: this.s.donations.filter((d) => d.fund_id === f.id && !d.cancelled_reason).reduce((t, d) => t + d.amount, 0)
+        - this.s.disb.filter((x) => x.fund_id === f.id && !x.cancelled_reason).reduce((t, x) => t + x.amount, 0),
+    }))
   }
 
   async resources(): Promise<ResourcesSummary> {
     await delay()
+    if (!hasRole(this.me(), 'admin', 'treasurer', 'auditor')) {
+      return {
+        cash_total: 0, funds: [], donated_total: 0, spent_total: 0, aid_total: 0, expenses_total: 0, outside_total: 0,
+        regular_total: 0, one_off_total: 0, regular_donors: 0, donors_total: 0,
+        items_count: this.s.items.length, stock_value: 0, in_this_month: 0,
+      }
+    }
     const live = this.s.donations.filter((d) => !d.cancelled_reason)
+    const liveIds = new Set(live.map((d) => d.id))
     const donated = live.reduce((t, d) => t + d.amount, 0)
-    const regular = live.filter((d) => this.s.allocations.some((a) => a.donation_id === d.id))
-      .reduce((t, d) => t + d.amount, 0)
-    const stockValue = this.s.items.reduce((t, i) => t + Math.max(0, this.stockOf(i.id!)) * i.est_value, 0)
-    const month = todayISO().slice(0, 7)
+    const regular = this.s.allocations.filter((a) => liveIds.has(a.donation_id)).reduce((t, a) => t + a.amount, 0)
+    const out = this.s.disb.filter((x) => !x.cancelled_reason)
+    const funds = this.fundBalances()
+    const month = thisMonth()
     return {
-      cash_total: donated,
-      funds: [],
+      cash_total: funds.reduce((t, f) => t + f.balance, 0),
+      funds: [...funds].sort((a, b) => a.name.localeCompare(b.name, 'ar')),
       donated_total: donated,
-      spent_total: 0,
+      spent_total: out.reduce((t, x) => t + x.amount, 0),
+      aid_total: out.filter((x) => x.kind !== 'expense').reduce((t, x) => t + x.amount, 0),
+      expenses_total: out.filter((x) => x.kind === 'expense').reduce((t, x) => t + x.amount, 0),
+      outside_total: live.filter((d) => !d.donor_id).reduce((t, d) => t + d.amount, 0),
       regular_total: regular,
       one_off_total: donated - regular,
       regular_donors: new Set(this.s.pledges.filter((p) => p.status === 'active').map((p) => p.donor_id)).size,
       donors_total: this.s.donors.length,
       items_count: this.s.items.length,
-      stock_value: stockValue,
-      in_this_month: this.s.moves.filter((m) => m.direction === 'in' && m.created_at.slice(0, 7) === month).length,
+      stock_value: this.s.items.reduce((t, i) => t + Math.max(0, this.stockOf(i.id!)) * i.est_value, 0),
+      in_this_month: this.s.moves.filter((m) => !m.cancelled && m.direction === 'in' && m.moved_on.slice(0, 7) === month).length,
     }
   }
 

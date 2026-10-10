@@ -128,8 +128,11 @@ await deny('it cannot be cancelled twice', `select cancel_donation('${donation.i
 
 console.log('\n— تبرع لمرة واحدة من غير تعهد')
 await as(2)
-await allow('a one-off donation with no pledge',
+await deny('a collection dated in the future is refused',
   `select record_donation('${donor.id}', 1000, 'bank', null, timestamptz '2027-03-15')`)
+await as(2)
+await allow('a one-off donation with no pledge',
+  `select record_donation('${donor.id}', 1000, 'bank')`)
 const oneOff = await rootOne(`select d.id,
   (select count(*)::int from donation_allocations a where a.donation_id = d.id) allocs
   from donations d where d.amount = 1000`)
@@ -151,7 +154,12 @@ await as(2)
 const sum = JSON.parse((await one(`select month_summary('2027-03')::text s`)).s)
 ok(Number(sum.expected) === 500, `expected = ${sum.expected}`)
 ok(Number(sum.collected) === 200, `collected after the cancellation = ${sum.collected}`)
-ok(Number(sum.one_off) === 1000, `one-off collections = ${sum.one_off}`)
+ok(Number(sum.one_off) === 0, `nothing was received in March itself (one-off = ${sum.one_off})`)
+// كل الفلوس اتقبضت الشهر ده: ٢٠٠ مقدّم عن مارس + ١٠٠٠ زيادة (و٣٠٠ ملغية)
+const nowSum = JSON.parse((await one(`select month_summary(athar_period(now()))::text s`)).s)
+ok(Number(nowSum.received) === 1200, `received this month = ${nowSum.received}`)
+ok(Number(nowSum.for_other_months) === 200, `200 of it paid March in advance (${nowSum.for_other_months})`)
+ok(Number(nowSum.one_off) === 1000, `and 1000 is a one-off (${nowSum.one_off})`)
 ok(sum.dues_partial === 1 && sum.dues_paid === 0, 'the due counts are right')
 await as(4)
 const resSum = JSON.parse((await one(`select month_summary('2027-03')::text s`)).s)
