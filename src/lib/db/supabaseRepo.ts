@@ -289,7 +289,7 @@ export class SupabaseRepo implements Repo {
       check(await this.sb.from('family_categories').delete().eq('family_id', familyId))
     } else {
       const r = await this.sb.from('families')
-        .insert({ ...data, members_count: Math.max(1, members.length), created_by: await this.uid() })
+        .insert({ ...data, members_count: Math.max(1, members.length) })
         .select('id').single()
       if (r.error) throw new Error(rlsError(r.error.message, 'تسجّل حالة جديدة'))
       const row = r.data as { id: string }
@@ -341,14 +341,14 @@ export class SupabaseRepo implements Repo {
   }
 
   async addAssessment(a: Parameters<Repo['addAssessment']>[0]) {
-    check(await this.sb.from('assessments').insert({ ...a, created_by: await this.uid() }))
+    check(await this.sb.from('assessments').insert({ ...a }))
   }
 
   async addDocument(familyId: string, kind: string, file: File, sensitive: boolean): Promise<DocumentRec> {
     const path = `families/${familyId}/${crypto.randomUUID()}-${file.name}`
     check(await this.sb.storage.from('documents').upload(path, file))
     const row = check(await this.sb.from('documents').insert({
-      owner_type: 'family', owner_id: familyId, kind, storage_path: path, is_sensitive: sensitive, created_by: await this.uid(),
+      owner_type: 'family', owner_id: familyId, kind, storage_path: path, is_sensitive: sensitive,
     }).select('*').single())
     return { ...row, file_name: file.name }
   }
@@ -458,7 +458,7 @@ export class SupabaseRepo implements Repo {
       head_name: row.head_name, national_id: row.national_id, phones: row.phones, address: row.address,
       area_id: areas.find((a) => a.name === row.area_name?.trim())?.id ?? null,
       members_count: Math.max(1, row.members_count), monthly_income: row.monthly_income, notes: row.notes,
-      import_batch_id: batch.id, created_by: me,
+      import_batch_id: batch.id,
     })
     const linkCats = async (familyId: string, ids: string[]) => {
       if (ids.length) await this.sb.from('family_categories').insert(ids.map((c) => ({ family_id: familyId, category_id: c })))
@@ -543,7 +543,7 @@ export class SupabaseRepo implements Repo {
     const row = { name: d.name.trim(), phone: d.phone, is_anonymous: false }
     let id = d.id
     if (id) check(await this.sb.from('donors').update(row).eq('id', id))
-    else id = (check(await this.sb.from('donors').insert({ ...row, created_by: await this.uid() }).select('id').single()) as { id: string }).id
+    else id = (check(await this.sb.from('donors').insert({ ...row }).select('id').single()) as { id: string }).id
 
     // التعهد الشهري: واحد نشط لكل متبرع
     const existing = check(await this.sb.from('pledges').select('id').eq('donor_id', id).eq('status', 'active').is('deleted_at', null)) as { id: string }[]
@@ -552,7 +552,7 @@ export class SupabaseRepo implements Repo {
       const fund_id = funds.find((f) => f.kind === d.money_type)?.id ?? funds[0]?.id ?? null
       const p = { amount: d.monthly, frequency: 'monthly', due_day: d.due_day, money_type: d.money_type, fund_id }
       if (existing.length) check(await this.sb.from('pledges').update(p).eq('id', existing[0].id))
-      else check(await this.sb.from('pledges').insert({ ...p, donor_id: id, created_by: await this.uid() }))
+      else check(await this.sb.from('pledges').insert({ ...p, donor_id: id }))
     } else if (existing.length) {
       check(await this.sb.from('pledges').update({ status: 'stopped' }).eq('id', existing[0].id))
     }
