@@ -331,7 +331,7 @@ export interface MonthReport {
 // ---------- الحذف والاسترجاع ----------
 /** أنواع السجلات اللي ينفع تتحذف حذف ناعم وترجع تاني */
 export type DeletableEntity =
-  | 'family' | 'donor' | 'member' | 'volunteer' | 'task' | 'assessment' | 'area' | 'document'
+  | 'family' | 'donor' | 'member' | 'volunteer' | 'task' | 'assessment' | 'area' | 'document' | 'category'
 
 export interface DeletedRecord {
   entity: DeletableEntity

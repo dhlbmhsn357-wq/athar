@@ -7,6 +7,7 @@ import { repo } from '../lib/db'
 import { HOUSING_LABEL, RELATIONS } from '../lib/labels'
 import { needScore } from '../lib/needScore'
 import { useApp } from '../lib/store'
+import { hasRole } from '../lib/permissions'
 import type { Duplicate, FamilyInput, Housing } from '../lib/types'
 import { useAction } from '../lib/useAsync'
 
@@ -19,8 +20,12 @@ export default function FamilyForm() {
   const { id } = useParams()
   const editing = !!id
   const nav = useNavigate()
-  const { areas, categories } = useApp()
+  const { areas, categories, refreshRefs, user } = useApp()
   const { busy, act } = useAction()
+  const { busy: catBusy, act: actCat } = useAction()
+  const isAdmin = hasRole(user, 'admin')
+  const [newCat, setNewCat] = useState(false)
+  const [catName, setCatName] = useState('')
   const [step, setStep] = useState(0)
   const [loaded, setLoaded] = useState(!editing)
   const [loadErr, setLoadErr] = useState('')
@@ -74,6 +79,14 @@ export default function FamilyForm() {
   const nidBad = !!nid && !/^\d{14}$/.test(nid)
   const canNext = stepKey === 'basic' ? f.head_name.trim().length > 2 && !nidDup && !nidBad && !badPhone : true
   const last = step === steps.length - 1
+
+  // تصنيف من عند الجمعية: بيتسجّل وبيتحدد على الحالة على طول
+  const addCat = () => actCat(async () => {
+    const id = await repo.saveCategory(catName)
+    await refreshRefs()
+    up({ category_ids: [...f.category_ids, id] })
+    setNewCat(false); setCatName('')
+  }, 'اتضاف التصنيف')
 
   const submit = () => act(async () => {
     if (nidBad) throw new Error('الرقم القومي لازم يكون ١٤ رقم — صلّحه أو سيبه فاضي')
@@ -215,6 +228,19 @@ export default function FamilyForm() {
 
           <Panel title="التصنيف" actions={<span className="text-xs text-ink-faint">ممكن أكتر من تصنيف</span>}>
             <div className="flex flex-wrap gap-2">
+              {newCat ? (
+                <form className="flex gap-1.5" onSubmit={(e) => { e.preventDefault(); addCat() }}>
+                  <input className="field h-9 w-44" autoFocus placeholder="اسم التصنيف" maxLength={40}
+                    value={catName} onChange={(e) => setCatName(e.target.value)} />
+                  <Button type="submit" kind="primary" size="sm" busy={catBusy}>إضافة</Button>
+                  <Button type="button" kind="ghost" size="sm" onClick={() => { setNewCat(false); setCatName('') }}>إلغاء</Button>
+                </form>
+              ) : isAdmin && (
+                <button type="button" onClick={() => setNewCat(true)}
+                  className="rounded-full border border-dashed border-line-strong px-3 py-1.5 text-sm text-ink-soft hover:border-brand hover:text-brand">
+                  + تصنيف جديد
+                </button>
+              )}
               {categories.map((c) => {
                 const on = f.category_ids.includes(c.id)
                 return (

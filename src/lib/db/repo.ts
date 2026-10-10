@@ -36,6 +36,8 @@ export interface Repo {
   listAreas(): Promise<Area[]>
   saveArea(a: Partial<Area> & { name: string }): Promise<Area>
   listCategories(): Promise<Category[]>
+  /** إضافة تصنيف من عند الجمعية أو تعديل اسمه — للمدير */
+  saveCategory(name: string, id?: string): Promise<string>
   getSettings(): Promise<Settings>
   saveSettings(s: Settings): Promise<void>
   listUsers(): Promise<AppUser[]>

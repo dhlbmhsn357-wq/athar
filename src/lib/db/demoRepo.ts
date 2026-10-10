@@ -192,6 +192,25 @@ export class DemoRepo implements Repo {
     this.s.areas.push(x); this.save(); return x
   }
   async listCategories() { return this.s.categories }
+  async saveCategory(name: string, id?: string) {
+    if (!hasRole(this.me(), 'admin')) throw new Error('إضافة التصنيفات للمدير بس')
+    const nm = name.trim()
+    if (!nm) throw new Error('اكتب اسم التصنيف')
+    if (nm.length > 40) throw new Error('اسم التصنيف طويل — خليه أقصر')
+    if (this.s.categories.some((c) => c.id !== id && arNorm(c.name) === arNorm(nm))) {
+      throw new Error('فيه تصنيف بنفس الاسم بالفعل')
+    }
+    if (id) {
+      const c = this.s.categories.find((x) => x.id === id)
+      if (!c) throw new Error('التصنيف مش موجود')
+      c.name = nm
+    } else {
+      this.s.categories.push({ id: `cat-${uid()}`, code: `c_${uid()}`, name: nm })
+      id = this.s.categories[this.s.categories.length - 1].id
+    }
+    this.save()
+    return id
+  }
   async getSettings() { return this.s.settings }
   async saveSettings(st: Settings) {
     if (!hasRole(this.me(), 'admin')) throw new Error('الإعدادات للمدير فقط')
@@ -403,6 +422,16 @@ export class DemoRepo implements Repo {
         if (!a) throw new Error('البحث مش موجود')
         label = `بحث ميداني — ${a.visit_date}`
         this.s.assessments = take('assessments', this.s.assessments, (x) => x.id === id)
+        break
+      }
+      case 'category': {
+        const c = this.s.categories.find((x) => x.id === id)
+        if (!c) throw new Error('التصنيف مش موجود')
+        if (this.s.families.some((x) => x.category_ids.includes(id))) {
+          throw new Error('فيه حالات متصنّفة بيه — غيّر تصنيفها الأول')
+        }
+        label = `تصنيف — ${c.name}`
+        this.s.categories = take('categories', this.s.categories, (x) => x.id === id)
         break
       }
       case 'area': {

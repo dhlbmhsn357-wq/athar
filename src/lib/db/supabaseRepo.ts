@@ -18,6 +18,18 @@ type FamilyRow = Omit<Family, 'category_ids'> & { family_categories: { category_
 const toFamily = ({ family_categories, ...f }: FamilyRow): Family =>
   ({ ...f, monthly_income: Number(f.monthly_income), rent: Number(f.rent), category_ids: family_categories.map((c) => c.category_id) })
 
+/**
+ * رسايل RLS بتطلع بالإنجليزي ومابتقولش للمستخدم يعمل إيه.
+ * دي بتترجمها لسبب مفهوم مع الخطوة اللي تحلّه.
+ */
+function rlsError(msg: string, what: string): string {
+  if (/row-level security/i.test(msg)) {
+    return `مش من صلاحيتك ${what}. لو انت المدير، اعمل تسجيل خروج ودخول تاني — ولو الرسالة فضلت، يبقى حسابك مش متربط بدور في قاعدة البيانات.`
+  }
+  if (/permission denied/i.test(msg)) return 'الجلسة انتهت — اعمل تسجيل خروج ودخول تاني'
+  return msg
+}
+
 /** ترجمة أخطاء Postgres لصفوف الاستيراد */
 function importError(msg: string): string {
   if (/duplicate key.*national_id/i.test(msg)) return 'الرقم القومي متسجّل بالفعل'
@@ -177,8 +189,13 @@ export class SupabaseRepo implements Repo {
     return check(await q.select('id,name,parent_id').single()) as Area
   }
   async listCategories() {
-    this.catsCache ??= check(await this.sb.from('categories').select('id,code,name').order('sort')) as Category[]
+    this.catsCache ??= check(await this.sb.from('categories').select('id,code,name').is('deleted_at', null).order('sort')) as Category[]
     return this.catsCache
+  }
+  async saveCategory(name: string, id?: string) {
+    const r = check(await this.sb.rpc('save_category', { p_name: name, p_id: id ?? null }))
+    this.catsCache = null
+    return r as string
   }
   async getSettings(): Promise<Settings> {
     const rows = check(await this.sb.from('settings').select('key,value')) as { key: string; value: unknown }[]
@@ -271,9 +288,11 @@ export class SupabaseRepo implements Repo {
       check(await this.sb.from('families').update(data).eq('id', familyId))
       check(await this.sb.from('family_categories').delete().eq('family_id', familyId))
     } else {
-      const row = check(await this.sb.from('families')
+      const r = await this.sb.from('families')
         .insert({ ...data, members_count: Math.max(1, members.length), created_by: await this.uid() })
-        .select('id').single())
+        .select('id').single()
+      if (r.error) throw new Error(rlsError(r.error.message, 'تسجّل حالة جديدة'))
+      const row = r.data as { id: string }
       familyId = row.id as string
       if (members.length) check(await this.sb.from('family_members').insert(members.map((m) => ({ ...m, family_id: familyId }))))
     }

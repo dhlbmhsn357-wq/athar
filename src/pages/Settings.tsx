@@ -4,7 +4,7 @@ import { Button, Field, Modal, PageHeader, Panel } from '../components/ui'
 import { repo } from '../lib/db'
 import { useApp } from '../lib/store'
 import { areaSubtree } from '../lib/permissions'
-import type { Area, Settings } from '../lib/types'
+import type { Area, Category, Settings } from '../lib/types'
 import { DeleteButton, DeleteRecord } from '../components/DeleteRecord'
 import { useAction, useAsync } from '../lib/useAsync'
 
@@ -13,6 +13,7 @@ export default function SettingsPage() {
     <div className="mx-auto max-w-4xl space-y-6">
       <PageHeader title="الإعدادات" />
       <QuorumPanel />
+      <CategoriesPanel />
       <AreasPanel />
       {repo.mode === 'demo' && <DemoPanel />}
     </div>
@@ -97,6 +98,53 @@ function QuorumPanel() {
         </Field>
         <Button kind="primary" busy={busy} onClick={save}>حفظ</Button>
       </div>
+    </Panel>
+  )
+}
+
+/** تصنيفات الجمعية — إضافة وتعديل وحذف، والتصنيف بيتبحث بيه في الحالات */
+function CategoriesPanel() {
+  const { categories, refreshRefs } = useApp()
+  const [adding, setAdding] = useState(false)
+  const [name, setName] = useState('')
+  const [edit, setEdit] = useState<Category | null>(null)
+  const [del, setDel] = useState<Category | null>(null)
+  const { busy, act } = useAction()
+
+  const save = () => act(async () => {
+    await repo.saveCategory(name, edit?.id)
+    await refreshRefs()
+    setAdding(false); setEdit(null); setName('')
+  }, edit ? 'اتعدّل التصنيف' : 'اتضاف التصنيف')
+
+  return (
+    <Panel title="التصنيفات" actions={
+      <Button kind="ghost" onClick={() => { setEdit(null); setName(''); setAdding(true) }}>
+        <Plus className="h-4 w-4" /> تصنيف جديد
+      </Button>}>
+      <p className="mb-3 text-sm text-ink-soft">
+        التصنيف بيتحط على الحالة وبتفلتر بيه في شاشة الحالات وفي التقارير. ضيف اللي يوصف شغلكم.
+      </p>
+      <ul className="divide-y divide-line text-sm">
+        {categories.map((c) => (
+          <li key={c.id} className="flex items-center justify-between py-1.5">
+            <span>{c.name}</span>
+            <span className="flex gap-1">
+              <Button kind="ghost" onClick={() => { setEdit(c); setName(c.name); setAdding(true) }}>تعديل</Button>
+              <DeleteButton onClick={() => setDel(c)} label="" />
+            </span>
+          </li>
+        ))}
+      </ul>
+
+      <Modal open={adding} onClose={() => setAdding(false)} title={edit ? 'تعديل تصنيف' : 'تصنيف جديد'}
+        footer={<><Button kind="primary" busy={busy} onClick={save}>حفظ</Button><Button kind="ghost" onClick={() => setAdding(false)}>إلغاء</Button></>}>
+        <Field label="اسم التصنيف" hint="زي: مريض كلوي · أسرة شهيد · طالب جامعي">
+          <input className="field" autoFocus maxLength={40} value={name} onChange={(e) => setName(e.target.value)} />
+        </Field>
+      </Modal>
+      {del && <DeleteRecord entity="category" id={del.id} name={del.name}
+        onClose={() => setDel(null)} onDone={refreshRefs} />}
     </Panel>
   )
 }
