@@ -8,6 +8,7 @@ import { DAYS, ROLE_LABEL, SKILLS } from '../lib/labels'
 import { useApp } from '../lib/store'
 import type { AppUser, Role, UserRole, Volunteer } from '../lib/types'
 import { useAction, useAsync } from '../lib/useAsync'
+import { DeleteButton, DeleteRecord } from '../components/DeleteRecord'
 
 const ROLE_HINT: Record<Role, string> = {
   admin: 'كل الصلاحيات، والأعضاء، والإعدادات',
@@ -40,13 +41,14 @@ const genPassword = () => {
 const rolesText = (u: AppUser) => u.roles.map((r) => ROLE_LABEL[r.role]).filter((v, i, a) => a.indexOf(v) === i)
 
 export default function Members() {
-  const { users, refreshRefs } = useApp()
+  const { users, refreshRefs, user: me } = useApp()
   const vols = useAsync(() => repo.listVolunteers(), [])
   const [q, setQ] = useState('')
   const [role, setRole] = useState<Role | ''>('')
   const [adding, setAdding] = useState(false)
   const [editing, setEditing] = useState<AppUser | null>(null)
   const [resetting, setResetting] = useState<AppUser | null>(null)
+  const [deleting, setDeleting] = useState<AppUser | null>(null)
 
   const rows = useMemo(() => users
     .filter((u) => !q || u.full_name.includes(q.trim()) || u.username.includes(q.trim().toLowerCase()))
@@ -99,6 +101,7 @@ export default function Members() {
               <div className="flex gap-1">
                 <Button kind="ghost" size="sm" onClick={() => setResetting(u)}><KeyRound className="h-4 w-4" /> كلمة السر</Button>
                 <Button kind="secondary" size="sm" onClick={() => setEditing(u)}><Pencil className="h-3.5 w-3.5" /> تعديل</Button>
+                {u.id !== me?.id && <DeleteButton onClick={() => setDeleting(u)} />}
               </div>
             </li>
           ))}
@@ -108,6 +111,8 @@ export default function Members() {
       {adding && <AddMember onClose={() => setAdding(false)} onDone={done} />}
       {editing && <EditMember user={editing} volunteer={vols.data?.find((v) => v.profile_id === editing.id)} onClose={() => setEditing(null)} onDone={done} />}
       {resetting && <ResetPassword user={resetting} onClose={() => setResetting(null)} />}
+      {deleting && <DeleteRecord entity="member" id={deleting.id} name={deleting.full_name}
+        onClose={() => setDeleting(null)} onDone={done} />}
     </div>
   )
 }

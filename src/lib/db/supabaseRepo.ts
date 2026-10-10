@@ -7,6 +7,7 @@ import type {
   FamilyFull, FamilyInput, FamilyStatus, ImportBatch, ImportResult, ImportRow, MemberUpdate, NewMember, Settings, Task,
   Volunteer, VoteChoice,
   Donation, Donor, DonorInput, DonorRow, MonthReport, MonthSummary, Pledge, PledgeDue, Receipt,
+  DeletableEntity, DeletedRecord,
 } from '../types'
 import { normalizeUsername, passwordError, usernameError, usernameToEmail } from '../accounts'
 import type { Repo } from './repo'
@@ -195,7 +196,7 @@ export class SupabaseRepo implements Repo {
     ]))
   }
   async listUsers() {
-    const profiles = check(await this.sb.from('profiles').select('id,full_name,username,phone,area_id,is_active').order('full_name'))
+    const profiles = check(await this.sb.from('profiles').select('id,full_name,username,phone,area_id,is_active').is('deleted_at', null).order('full_name'))
     const roles = (await this.sb.from('user_roles').select('user_id,role,area_id')).data ?? []
     return profiles.map((p) => ({
       ...p, username: p.username ?? '',
@@ -284,8 +285,14 @@ export class SupabaseRepo implements Repo {
     check(await this.sb.rpc('set_family_status', { p_family: id, p_status: status, p_note: note }))
   }
 
-  async deleteFamily(id: string, note: string) {
-    check(await this.sb.rpc('delete_family', { p_family: id, p_note: note }))
+  async deleteRecord(entity: DeletableEntity, id: string, note: string) {
+    check(await this.sb.rpc('delete_record', { p_entity: entity, p_id: id, p_note: note }))
+  }
+  async restoreRecord(entity: DeletableEntity, id: string) {
+    check(await this.sb.rpc('restore_record', { p_entity: entity, p_id: id }))
+  }
+  async listDeleted() {
+    return check(await this.sb.rpc('deleted_records')) as DeletedRecord[]
   }
 
   async findDuplicates(nationalId: string | null, phones: string[], excludeId?: string) {

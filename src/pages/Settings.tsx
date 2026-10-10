@@ -5,6 +5,7 @@ import { repo } from '../lib/db'
 import { useApp } from '../lib/store'
 import { areaSubtree } from '../lib/permissions'
 import type { Area, Settings } from '../lib/types'
+import { DeleteButton, DeleteRecord } from '../components/DeleteRecord'
 import { useAction, useAsync } from '../lib/useAsync'
 
 export default function SettingsPage() {
@@ -76,6 +77,7 @@ function QuorumPanel() {
 function AreasPanel() {
   const { areas, refreshRefs } = useApp()
   const [edit, setEdit] = useState<Partial<Area> | null>(null)
+  const [del, setDel] = useState<Area | null>(null)
   const { busy, act } = useAction()
   const roots = areas.filter((a) => !a.parent_id)
   const kids = (id: string) => areas.filter((a) => a.parent_id === id)
@@ -91,6 +93,7 @@ function AreasPanel() {
         <span className="flex gap-1">
           <Button kind="ghost" onClick={() => setEdit({ parent_id: a.id })}><Plus className="h-3.5 w-3.5" /> فرع</Button>
           <Button kind="ghost" onClick={() => setEdit(a)}>تعديل</Button>
+          <DeleteButton onClick={() => setDel(a)} label="" />
         </span>
       </div>
       {kids(a.id).length > 0 && <ul>{kids(a.id).map((k) => node(k, depth + 1))}</ul>}
@@ -101,6 +104,8 @@ function AreasPanel() {
     <Panel title="المناطق" actions={<Button kind="ghost" onClick={() => setEdit({ parent_id: null })}><Plus className="h-4 w-4" /> بلد جديدة</Button>}>
       <p className="mb-2 text-sm text-ink-soft">البلد ← الحي أو العزبة ← الشارع. لو توسعتوا لبلد تانية ضيفوها هنا.</p>
       <ul className="divide-y divide-line text-sm">{roots.map((r) => node(r, 0))}</ul>
+      {del && <DeleteRecord entity="area" id={del.id} name={del.name}
+        onClose={() => setDel(null)} onDone={refreshRefs} />}
       <Modal open={!!edit} onClose={() => setEdit(null)} title={edit?.id ? 'تعديل منطقة' : 'منطقة جديدة'}
         footer={<><Button kind="primary" busy={busy} onClick={save}>حفظ</Button><Button kind="ghost" onClick={() => setEdit(null)}>إلغاء</Button></>}>
         {edit && (

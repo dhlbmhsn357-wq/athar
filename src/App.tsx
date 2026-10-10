@@ -18,6 +18,7 @@ import Reports from './pages/Reports'
 import MyTasks from './pages/MyTasks'
 import SettingsPage from './pages/Settings'
 import Tasks from './pages/Tasks'
+import Trash from './pages/Trash'
 
 /**
  * [Q3] الشاشة نفسها بتتحجب، مش اللينك بس.
@@ -57,6 +58,7 @@ export default function App() {
           <Route path="/import" element={<Only when={can.import}><ImportPage /></Only>} />
           <Route path="/reports" element={<Only when={can.reports}><Reports /></Only>} />
           <Route path="/settings" element={<Only when={can.settings}><SettingsPage /></Only>} />
+          <Route path="/trash" element={<Only when={(u) => hasRole(u, 'admin')}><Trash /></Only>} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </AppShell>

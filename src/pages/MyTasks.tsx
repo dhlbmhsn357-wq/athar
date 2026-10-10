@@ -7,6 +7,8 @@ import { date, PRIORITY_LABEL, TASK_TYPE_LABEL, todayISO } from '../lib/labels'
 import { useApp, userName } from '../lib/store'
 import type { Task } from '../lib/types'
 import { useAction, useAsync } from '../lib/useAsync'
+import { hasRole } from '../lib/permissions'
+import { DeleteButton, DeleteRecord } from '../components/DeleteRecord'
 
 export default function MyTasks() {
   const user = useApp((s) => s.user)!
@@ -32,6 +34,8 @@ export default function MyTasks() {
 
 export function TaskItem({ t, onChange, showAssignee }: { t: Task; onChange: () => void; showAssignee?: boolean }) {
   const { busy, act } = useAction()
+  const isAdmin = hasRole(useApp((s) => s.user), 'admin')
+  const [deleting, setDeleting] = useState(false)
   const [finishing, setFinishing] = useState(false)
   const [note, setNote] = useState('')
   const late = t.due_at && t.due_at < todayISO() && (t.status === 'new' || t.status === 'in_progress')
@@ -56,12 +60,15 @@ export function TaskItem({ t, onChange, showAssignee }: { t: Task; onChange: () 
         </div>
         {t.family_id && <Link to={`/families/${t.family_id}`} className="text-sm text-brand hover:underline">فتح الحالة</Link>}
       </div>
-      {open && (
+      {(open || isAdmin) && (
         <div className="mt-3 flex flex-wrap gap-2">
-          {t.status === 'new' && <Button busy={busy} onClick={() => act(async () => { await repo.updateTaskStatus(t.id, 'in_progress'); onChange() }, 'بدأت المهمة')}>بدأت فيها</Button>}
-          <Button kind="ok" onClick={() => setFinishing(true)}>خلصت</Button>
+          {open && t.status === 'new' && <Button busy={busy} onClick={() => act(async () => { await repo.updateTaskStatus(t.id, 'in_progress'); onChange() }, 'بدأت المهمة')}>بدأت فيها</Button>}
+          {open && <Button kind="ok" onClick={() => setFinishing(true)}>خلصت</Button>}
+          {isAdmin && <DeleteButton onClick={() => setDeleting(true)} />}
         </div>
       )}
+      {deleting && <DeleteRecord entity="task" id={t.id} name={t.title}
+        onClose={() => setDeleting(false)} onDone={onChange} />}
       <Modal open={finishing} onClose={() => setFinishing(false)} title="إنهاء المهمة"
         footer={<><Button kind="ok" busy={busy} onClick={() => act(async () => { await repo.updateTaskStatus(t.id, 'done', note.trim()); setFinishing(false); onChange() }, 'اتقفلت المهمة')}>إنهاء المهمة</Button><Button kind="ghost" onClick={() => setFinishing(false)}>رجوع</Button></>}>
         <Field label="عملت إيه؟" hint="سطر واحد كفاية"><input className="field" autoFocus value={note} onChange={(e) => setNote(e.target.value)} /></Field>

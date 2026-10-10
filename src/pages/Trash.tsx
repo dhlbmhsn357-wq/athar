@@ -1,0 +1,74 @@
+import { RotateCcw, Trash2 } from 'lucide-react'
+import { useState } from 'react'
+import { Button, Chip, Empty, ErrorBox, Loading, PageHeader } from '../components/ui'
+import { repo } from '../lib/db'
+import { date } from '../lib/labels'
+import { useAction, useAsync } from '../lib/useAsync'
+import type { DeletableEntity, DeletedRecord } from '../lib/types'
+
+const KIND: Record<DeletableEntity, string> = {
+  family: 'حالة', donor: 'متبرع', member: 'عضو', volunteer: 'متطوع',
+  task: 'مهمة', assessment: 'بحث ميداني', area: 'منطقة', document: 'مستند',
+}
+
+/**
+ * سلة المحذوفات. كل حذف في المنصة ناعم — السطر بيفضل في القاعدة
+ * وبيختفي من الشاشات بس — فالصفحة دي هي طريق الرجوع.
+ */
+export default function Trash() {
+  const { data, loading, error, reload } = useAsync(() => repo.listDeleted(), [])
+  const { busy, act } = useAction()
+  const [restoring, setRestoring] = useState<string | null>(null)
+
+  const restore = (r: DeletedRecord) => {
+    setRestoring(r.row_id)
+    act(async () => {
+      await repo.restoreRecord(r.entity, r.row_id)
+      reload()
+    }, 'رجع مكانه').finally(() => setRestoring(null))
+  }
+
+  return (
+    <div>
+      <PageHeader
+        title="سلة المحذوفات"
+        sub={data?.length ? `${data.length.toLocaleString('ar-EG')} سجل متحذوف ينفع يرجع` : 'كل حاجة اتحذفت ينفع ترجع من هنا'}
+      />
+
+      {loading && !data ? <Loading rows={4} />
+        : error ? <ErrorBox text={error} retry={reload} />
+        : !data?.length ? (
+          <div className="card">
+            <Empty title="السلة فاضية" icon={<Trash2 className="h-5 w-5" />}>
+              مفيش حاجة متحذوفة. أي حذف في المنصة بيوصل هنا الأول.
+            </Empty>
+          </div>
+        ) : (
+          <ul className="card divide-y divide-line overflow-hidden">
+            {data.map((r) => (
+              <li key={`${r.entity}-${r.row_id}`} className="flex flex-wrap items-center gap-x-4 gap-y-2 px-5 py-4">
+                <div className="min-w-0 flex-1 basis-48">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Chip>{KIND[r.entity]}</Chip>
+                    <span className="font-medium">{r.label}</span>
+                  </div>
+                  <p className="mt-1 text-[13px] text-ink-soft">{r.note}</p>
+                  <p className="mt-0.5 text-[12px] text-ink-faint">
+                    حذفه {r.deleted_by_name ?? 'غير معروف'} · {date(r.deleted_at)}
+                  </p>
+                </div>
+                <Button kind="secondary" size="sm" busy={busy && restoring === r.row_id} onClick={() => restore(r)}>
+                  <RotateCcw className="h-3.5 w-3.5" /> رجّعه
+                </Button>
+              </li>
+            ))}
+          </ul>
+        )}
+
+      <p className="mt-4 text-[13px] text-ink-faint">
+        البيانات مابتتمسحش من قاعدة البيانات خالص — ده عشان سجل التدقيق والحسابات
+        يفضلوا متطابقين. اللي بيتحذف بيختفي من الشاشات بس.
+      </p>
+    </div>
+  )
+}

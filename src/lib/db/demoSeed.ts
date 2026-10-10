@@ -29,7 +29,20 @@ export interface DemoState {
   /** ربط التحصيل بالاستحقاق — عشان الإلغاء يرجّع المبلغ صح */
   allocations: { donation_id: string; due_id: string; amount: number }[]
   receiptSeq: number
+  /** سلة المحذوفات: الصفوف نفسها محفوظة عشان الاسترجاع يرجّعها زي ما هي */
+  trash: TrashEntry[]
   seq: number
+}
+
+export interface TrashEntry {
+  entity: import('../types').DeletableEntity
+  row_id: string
+  label: string
+  note: string
+  deleted_at: string
+  deleted_by_name: string | null
+  /** اسم المصفوفة في الحالة ← الصفوف اللي اتشالت منها */
+  rows: Record<string, unknown[]>
 }
 
 // مولّد أرقام عشوائية ثابت عشان البيانات التجريبية تطلع نفسها كل مرة
@@ -297,10 +310,10 @@ export function buildDemoState(): DemoState {
   const settings: Settings = { quorum: { mode: 'count', normal: 3, urgent: 2 }, review_months: 6, org_name: 'جمعية البر والتقوى' }
 
   return {
-    version: 3, session: null, passwords: Object.fromEntries(users.map((x) => [x.id, DEMO_PASSWORD])),
+    version: 4, session: null, passwords: Object.fromEntries(users.map((x) => [x.id, DEMO_PASSWORD])),
     areas, categories, users, settings, families, members, assessments,
     documents: [], history, requests, volunteers, tasks, batches: [], seq,
-    donors, pledges, dues, donations: [], allocations: [], receiptSeq: 0,
+    donors, pledges, dues, donations: [], allocations: [], receiptSeq: 0, trash: [],
   }
 }
 
@@ -313,7 +326,7 @@ export function buildEmptyState(): DemoState {
   return {
     ...full, users: [], passwords: {}, families: [], members: [], assessments: [], documents: [],
     history: [], requests: [], volunteers: [], tasks: [], batches: [], seq: 0,
-    donors: [], pledges: [], dues: [], donations: [], allocations: [], receiptSeq: 0,
+    donors: [], pledges: [], dues: [], donations: [], allocations: [], receiptSeq: 0, trash: [],
   }
 }
 

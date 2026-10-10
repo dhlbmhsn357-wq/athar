@@ -6,6 +6,7 @@ import type {
   AppUser, ApprovalRequest, Area, DashboardStats, DocumentRec, Duplicate, Family, FamilyFilter, FamilyFull,
   FamilyInput, FamilyStatus, ImportResult, ImportRow, Settings, Task, VoteChoice,
   DonorInput, DonorRow, MonthReport, MonthSummary, Receipt,
+  DeletableEntity, DeletedRecord,
 } from '../types'
 import { normalizeUsername, passwordError, usernameError } from '../accounts'
 import type { MemberUpdate, NewMember } from '../types'
@@ -23,7 +24,7 @@ function load(): DemoState {
     const raw = localStorage.getItem(KEY)
     if (raw) {
       const s = JSON.parse(raw) as DemoState
-      if (s.version === 2 || s.version === 3) return migrate(s)
+      if (s.version >= 2 && s.version <= 4) return migrate(s)
     }
   } catch { /* storage unavailable: fall back to fresh state */ }
   return buildEmptyState()
@@ -31,12 +32,13 @@ function load(): DemoState {
 
 /**
  * ترحيل حالة محفوظة من نسخة أقدم: بنضيف اللي ناقص بس ومابنلمسش
- * أي بيانات موجودة. (نسخة ٣ ضافت المتبرعين والتحصيل.)
+ * أي بيانات موجودة. (٣ ضافت المتبرعين، و٤ سلة المحذوفات.)
  */
 function migrate(s: DemoState): DemoState {
   return {
     ...s,
-    version: 3,
+    version: 4,
+    trash: s.trash ?? [],
     donors: s.donors ?? [],
     pledges: s.pledges ?? [],
     dues: s.dues ?? [],
@@ -288,21 +290,120 @@ export class DemoRepo implements Repo {
     this.save()
   }
 
-  async deleteFamily(id: string, note: string) {
+  /**
+   * الحذف في الإنتاج ناعم (deleted_at) والسطر بيفضل في القاعدة.
+   * هنا بنشيل الصفوف من الحالة وبنحطها في السلة بنفس الشكل، فالاسترجاع
+   * بيرجّعها زي ما كانت والشاشات ما تحتاجش تفلتر أي حاجة.
+   */
+  async deleteRecord(entity: DeletableEntity, id: string, note: string) {
     const u = this.me()
-    if (!hasRole(u, 'admin')) throw new Error('حذف الحالة للمدير بس')
+    if (!hasRole(u, 'admin')) throw new Error('الحذف للمدير بس')
     if (!note.trim()) throw new Error('اكتب سبب الحذف')
-    const f = this.s.families.find((x) => x.id === id)
-    if (!f) throw new Error('الحالة مش موجودة')
-    if (this.s.requests.some((r) => r.entity_id === id && r.status === 'open')) {
-      throw new Error('الحالة مرفوعة للجنة — اسحب الطلب الأول')
+
+    const rows: Record<string, unknown[]> = {}
+    const take = <T>(key: keyof DemoState, list: T[], pick: (x: T) => boolean): T[] => {
+      const hit = list.filter(pick)
+      if (hit.length) rows[key as string] = [...(rows[key as string] ?? []), ...hit]
+      return list.filter((x) => !pick(x))
     }
-    // في الإنتاج ده حذف ناعم (deleted_at) والسطر بيفضل في القاعدة؛
-    // النسخة التجريبية على الجهاز بس، فبتشيله خالص.
-    this.log(id, 'deleted', `اتحذفت: ${note.trim()}`)
-    this.s.families = this.s.families.filter((x) => x.id !== id)
-    this.s.members = this.s.members.filter((m) => m.family_id !== id)
+    let label = ''
+
+    switch (entity) {
+      case 'family': {
+        const f = this.s.families.find((x) => x.id === id)
+        if (!f) throw new Error('الحالة مش موجودة')
+        if (this.s.requests.some((r) => r.entity_id === id && r.status === 'open')) {
+          throw new Error('الحالة مرفوعة للجنة — اسحب الطلب الأول')
+        }
+        label = `حالة ${f.code} — ${f.head_name}`
+        this.log(id, 'deleted', `اتحذفت: ${note.trim()}`)
+        this.s.families = take('families', this.s.families, (x) => x.id === id)
+        this.s.members = take('members', this.s.members, (m) => m.family_id === id)
+        this.s.assessments = take('assessments', this.s.assessments, (a) => a.family_id === id)
+        break
+      }
+      case 'donor': {
+        const d = this.s.donors.find((x) => x.id === id)
+        if (!d) throw new Error('المتبرع مش موجود')
+        label = `متبرع — ${d.name}`
+        this.s.donors = take('donors', this.s.donors, (x) => x.id === id)
+        this.s.pledges = take('pledges', this.s.pledges, (p) => p.donor_id === id)
+        break
+      }
+      case 'member': {
+        if (id === u.id) throw new Error('مينفعش تحذف حسابك انت')
+        const m = this.s.users.find((x) => x.id === id)
+        if (!m) throw new Error('العضو مش موجود')
+        const admins = this.s.users.filter((x) => x.id !== id && x.is_active && x.roles.some((r) => r.role === 'admin'))
+        if (!admins.length) throw new Error('ده آخر مدير — عيّن مدير تاني الأول')
+        if (this.s.tasks.some((t) => t.assignee_id === id && t.status !== 'done' && t.status !== 'cancelled')) {
+          throw new Error('عليه مهام مفتوحة — حوّلها لحد تاني الأول')
+        }
+        label = `عضو — ${m.full_name}`
+        this.s.users = take('users', this.s.users, (x) => x.id === id)
+        this.s.volunteers = take('volunteers', this.s.volunteers, (v) => v.profile_id === id)
+        break
+      }
+      case 'volunteer': {
+        const v = this.s.volunteers.find((x) => x.id === id)
+        if (!v) throw new Error('المتطوع مش موجود')
+        label = `متطوع — ${this.s.users.find((x) => x.id === v.profile_id)?.full_name ?? ''}`
+        this.s.volunteers = take('volunteers', this.s.volunteers, (x) => x.id === id)
+        break
+      }
+      case 'task': {
+        const t = this.s.tasks.find((x) => x.id === id)
+        if (!t) throw new Error('المهمة مش موجودة')
+        label = `مهمة — ${t.title}`
+        this.s.tasks = take('tasks', this.s.tasks, (x) => x.id === id)
+        break
+      }
+      case 'assessment': {
+        const a = this.s.assessments.find((x) => x.id === id)
+        if (!a) throw new Error('البحث مش موجود')
+        label = `بحث ميداني — ${a.visit_date}`
+        this.s.assessments = take('assessments', this.s.assessments, (x) => x.id === id)
+        break
+      }
+      case 'area': {
+        const a = this.s.areas.find((x) => x.id === id)
+        if (!a) throw new Error('المنطقة مش موجودة')
+        if (this.s.families.some((x) => x.area_id === id)) throw new Error('فيه حالات في المنطقة دي — انقلها الأول')
+        if (this.s.areas.some((x) => x.parent_id === id)) throw new Error('فيه مناطق فرعية تحتها — احذفها الأول')
+        label = `منطقة — ${a.name}`
+        this.s.areas = take('areas', this.s.areas, (x) => x.id === id)
+        break
+      }
+      case 'document': {
+        const d = this.s.documents.find((x) => x.id === id)
+        if (!d) throw new Error('المستند مش موجود')
+        label = `مستند ${d.kind}`
+        this.s.documents = take('documents', this.s.documents, (x) => x.id === id)
+        break
+      }
+    }
+
+    this.s.trash = [{ entity, row_id: id, label, note: note.trim(), deleted_at: nowISO(), deleted_by_name: u.full_name, rows }, ...this.s.trash]
     this.save()
+  }
+
+  async restoreRecord(entity: DeletableEntity, id: string) {
+    if (!hasRole(this.me(), 'admin')) throw new Error('الاسترجاع للمدير بس')
+    const i = this.s.trash.findIndex((t) => t.entity === entity && t.row_id === id)
+    if (i < 0) throw new Error('السجل ده مش في المحذوفات')
+    const t = this.s.trash[i]
+    for (const [key, list] of Object.entries(t.rows)) {
+      const target = this.s[key as keyof DemoState] as unknown[]
+      if (Array.isArray(target)) target.push(...list)
+    }
+    this.s.trash = this.s.trash.filter((_, n) => n !== i)
+    this.save()
+  }
+
+  async listDeleted(): Promise<DeletedRecord[]> {
+    await delay()
+    if (!hasRole(this.me(), 'admin')) return []
+    return this.s.trash.map(({ rows: _rows, ...r }) => r)
   }
 
   async findDuplicates(nationalId: string | null, phones: string[], excludeId?: string): Promise<Duplicate[]> {

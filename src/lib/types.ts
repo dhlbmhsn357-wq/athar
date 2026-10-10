@@ -320,3 +320,18 @@ export interface MonthReport {
   by_area: { name: string; count: number }[]
   top_need: { code: string; name: string; score: number }[]
 }
+
+// ---------- الحذف والاسترجاع ----------
+/** أنواع السجلات اللي ينفع تتحذف حذف ناعم وترجع تاني */
+export type DeletableEntity =
+  | 'family' | 'donor' | 'member' | 'volunteer' | 'task' | 'assessment' | 'area' | 'document'
+
+export interface DeletedRecord {
+  entity: DeletableEntity
+  row_id: string
+  /** وصف اتسجّل وقت الحذف — عشان يفضل مقروء حتى لو الصف اتغيّر */
+  label: string
+  note: string
+  deleted_at: string
+  deleted_by_name: string | null
+}

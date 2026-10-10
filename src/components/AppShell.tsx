@@ -1,7 +1,7 @@
 import clsx from 'clsx'
 import {
   CheckCircle2, ClipboardCheck, FileSpreadsheet, FileText, Gavel, HandCoins, Home, LayoutGrid, ListTodo, LogOut, Settings, UserCog, Users,
-  XCircle, type LucideIcon,
+  Trash2, XCircle, type LucideIcon,
 } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
 import { NavLink, useLocation, useNavigate } from 'react-router-dom'
@@ -25,6 +25,7 @@ const NAV: NavItem[] = [
   { to: '/reports', label: 'التقارير', icon: FileText, show: (u) => can.reports(u) },
   { to: '/import', label: 'استيراد Excel', icon: FileSpreadsheet, show: (u) => can.import(u) },
   { to: '/settings', label: 'الإعدادات', icon: Settings, show: (u) => can.settings(u) },
+  { to: '/trash', label: 'المحذوفات', icon: Trash2, show: (u) => hasRole(u, 'admin') },
 ]
 
 let lastBadges = 0

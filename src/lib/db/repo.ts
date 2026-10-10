@@ -3,6 +3,7 @@ import type {
   FamilyFilter, FamilyFull, FamilyInput, FamilyMember, ImportBatch, ImportResult, ImportRow, MemberUpdate, NewMember,
   Settings, Task, TaskStatus, Volunteer, VoteChoice,
   Donation, DonorInput, DonorRow, MonthReport, MonthSummary, PayMethod, Receipt,
+  DeletableEntity, DeletedRecord,
 } from '../types'
 
 /**
@@ -46,8 +47,15 @@ export interface Repo {
   /** السبب إلزامي — بيتكتب في سجل التدقيق */
   setFamilyStatus(id: string, status: Family['status'], note: string): Promise<void>
   findDuplicates(nationalId: string | null, phones: string[], excludeId?: string): Promise<Duplicate[]>
-  /** حذف ناعم: السطر بيفضل في القاعدة والسجل، وبيختفي من الشاشات. السبب إلزامي. */
-  deleteFamily(id: string, note: string): Promise<void>
+  /**
+   * حذف ناعم للمدير: السطر بيفضل في القاعدة والسجل، وبيختفي من الشاشات،
+   * وبيتسجّل في سلة المحذوفات بالسبب ومين عمله. السبب إلزامي.
+   */
+  deleteRecord(entity: DeletableEntity, id: string, note: string): Promise<void>
+  /** يرجّع سجل متحذوف لمكانه */
+  restoreRecord(entity: DeletableEntity, id: string): Promise<void>
+  /** اللي لسه في السلة */
+  listDeleted(): Promise<DeletedRecord[]>
   saveMember(m: Omit<FamilyMember, 'id'> & { id?: string }): Promise<void>
   removeMember(id: string): Promise<void>
   addAssessment(a: Omit<Assessment, 'id' | 'created_at'>): Promise<void>

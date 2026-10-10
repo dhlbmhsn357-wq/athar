@@ -2,6 +2,7 @@ import { FileText, Lock, Pencil, Phone, Plus, Send, Trash2, Upload } from 'lucid
 import { useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import RequestCard from '../components/RequestCard'
+import { DeleteButton, DeleteRecord } from '../components/DeleteRecord'
 import TaskModal from '../components/TaskModal'
 import { Button, Check, Chip, Empty, ErrorBox, Field, Loading, Modal, NeedGauge, Panel, StatusBadge, Tabs } from '../components/ui'
 import { repo } from '../lib/db'
@@ -85,7 +86,7 @@ export default function FamilyDetail() {
 
       {tab === 'info' && <InfoTab f={f} />}
       {tab === 'members' && <MembersTab f={f} canEdit={canEdit} reload={reload} />}
-      {tab === 'research' && <ResearchTab f={f} />}
+      {tab === 'research' && <ResearchTab f={f} reload={reload} />}
       {tab === 'docs' && <DocsTab f={f} reload={reload} canEdit={canEdit} />}
       {tab === 'tasks' && <FamilyTasks familyId={f.id} familyName={f.head_name} />}
       {tab === 'history' && <HistoryTab f={f} />}
@@ -205,12 +206,18 @@ function MembersTab({ f, canEdit, reload }: { f: FamilyFull; canEdit: boolean; r
 // ---------- البحث الاجتماعي ----------
 const QUESTIONS = ['حالة السكن', 'الأجهزة', 'الديون', 'ملاحظات الزيارة']
 
-function ResearchTab({ f }: { f: FamilyFull }) {
+function ResearchTab({ f, reload }: { f: FamilyFull; reload: () => void }) {
+  const isAdmin = hasRole(useApp((s) => s.user), 'admin')
+  const [del, setDel] = useState<string | null>(null)
   if (!f.assessments.length) return <Panel><Empty title="لسه مفيش بحث ميداني">الباحث يسجّل الزيارة من زرار "تسجيل بحث ميداني" فوق.</Empty></Panel>
   return (
     <div className="space-y-4">
       {f.assessments.map((a) => (
-        <Panel key={a.id} title={`زيارة ${date(a.visit_date)}`} actions={<span className="text-sm text-ink-soft">{userName(a.researcher_id)}</span>}>
+        <Panel key={a.id} title={`زيارة ${date(a.visit_date)}`} actions={
+          <span className="flex items-center gap-2 text-sm text-ink-soft">
+            {userName(a.researcher_id)}
+            {isAdmin && <DeleteButton onClick={() => setDel(a.id)} label="" />}
+          </span>}>
           <dl className="grid gap-3 text-sm md:grid-cols-2">
             {Object.entries(a.answers).filter(([, v]) => v).map(([k, v]) => (
               <div key={k}><dt className="text-ink-soft">{k}</dt><dd>{v}</dd></div>
@@ -224,6 +231,8 @@ function ResearchTab({ f }: { f: FamilyFull }) {
           )}
         </Panel>
       ))}
+      {del && <DeleteRecord entity="assessment" id={del} name={`زيارة ${date(f.assessments.find((a) => a.id === del)?.visit_date)}`}
+        onClose={() => setDel(null)} onDone={reload} />}
     </div>
   )
 }
@@ -404,7 +413,7 @@ function DeleteModal({ f, onClose }: { f: FamilyFull; onClose: () => void }) {
   const [note, setNote] = useState('')
   const del = () => act(async () => {
     if (!note.trim()) throw new Error('اكتب سبب الحذف')
-    await repo.deleteFamily(f.id, note.trim())
+    await repo.deleteRecord('family', f.id, note.trim())
     nav('/families', { replace: true })
   }, 'اتحذفت الحالة')
   return (

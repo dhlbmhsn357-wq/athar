@@ -10,6 +10,7 @@ import { useApp } from '../lib/store'
 import type { DonorRow, MoneyType, PayMethod, PledgeDue } from '../lib/types'
 import { useAction, useAsync } from '../lib/useAsync'
 import { periodLabel, reminderText, waLink } from '../lib/whatsapp'
+import { DeleteButton, DeleteRecord } from '../components/DeleteRecord'
 import { monthOptions, thisMonth } from '../lib/period'
 
 const MONEY_TYPE: Record<MoneyType, string> = {
@@ -42,6 +43,7 @@ export default function Donors() {
   const [collecting, setCollecting] = useState<DonorRow | null>(null)
   const [waiving, setWaiving] = useState<DonorRow | null>(null)
   const [receipt, setReceipt] = useState<string | null>(null)
+  const [deleting, setDeleting] = useState<DonorRow | null>(null)
   const { busy, act } = useAction()
 
   const rows = useAsync(() => repo.listDonors(period, q), [period, q])
@@ -49,6 +51,7 @@ export default function Donors() {
   const reload = () => { rows.reload(); sum.reload() }
 
   const canEdit = hasRole(user, 'admin', 'donor_officer')
+  const isAdmin = hasRole(user, 'admin')
   const canCollect = hasRole(user, 'admin', 'treasurer')
   const [today] = useState(() => new Date().toISOString().slice(0, 10))
   const orgName = settings?.org_name ?? 'الجمعية'
@@ -185,6 +188,7 @@ export default function Donors() {
                     <Button kind="ghost" size="sm" onClick={() => setWaiving(row)}>إعفاء</Button>
                   )}
                   {canEdit && <Button kind="ghost" size="sm" onClick={() => setEditing(row)}><Pencil className="h-3.5 w-3.5" /></Button>}
+                  {isAdmin && <DeleteButton onClick={() => setDeleting(row)} label="" />}
                 </div>
               </li>
             )
@@ -203,6 +207,8 @@ export default function Donors() {
       )}
       {waiving && <WaiveModal row={waiving} onClose={() => setWaiving(null)} onDone={reload} />}
       {receipt && <ReceiptModal donationId={receipt} onClose={() => setReceipt(null)} />}
+      {deleting && <DeleteRecord entity="donor" id={deleting.donor.id} name={deleting.donor.name}
+        onClose={() => setDeleting(null)} onDone={reload} />}
     </div>
   )
 }
