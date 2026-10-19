@@ -368,7 +368,7 @@ export function buildDemoState(): DemoState {
     }
   })
 
-  const settings: Settings = { quorum: { mode: 'count', normal: 3, urgent: 2 }, review_months: 6, org_name: 'جمعية البر والتقوى', approval_mode: 'committee' }
+  const settings: Settings = { quorum: { mode: 'count', normal: 3, urgent: 2 }, review_months: 6, org_name: 'جمعية البر والتقوى', approval_mode: 'committee', doc_kinds: [] }
 
   return {
     version: 8, session: null, passwords: Object.fromEntries(users.map((x) => [x.id, DEMO_PASSWORD])),

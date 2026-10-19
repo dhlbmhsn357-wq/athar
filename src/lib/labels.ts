@@ -66,13 +66,14 @@ export const DOC_KINDS: Record<string, string> = {
   national_id: 'بطاقة رقم قومي',
   medical_report: 'تقرير طبي',
   death_certificate: 'شهادة وفاة الزوج',
+  birth_certificate: 'شهادة ميلاد',
   divorce: 'قسيمة طلاق',
   income: 'إثبات دخل / معاش',
   rent: 'عقد إيجار',
   housing_photo: 'صورة السكن',
   other: 'مستند آخر',
 }
-export const SENSITIVE_DOC_KINDS = new Set(['medical_report', 'national_id'])
+export const SENSITIVE_DOC_KINDS = new Set(['medical_report', 'national_id', 'birth_certificate'])
 
 export const SKILLS = ['يسوق', 'عنده عربية', 'خلفية طبية', 'كتابة وإدخال بيانات', 'تصوير', 'محاسبة']
 export const DAYS = ['السبت', 'الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة']

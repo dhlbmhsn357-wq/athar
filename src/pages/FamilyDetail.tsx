@@ -275,8 +275,18 @@ function AssessmentModal({ f, onClose, onDone }: { f: FamilyFull; onClose: () =>
 }
 
 // ---------- المستندات ----------
+const NEW_KIND = '__new__'
+
 function DocsTab({ f, reload, canEdit }: { f: FamilyFull; reload: () => void; canEdit: boolean }) {
+  const { user, settings, refreshRefs } = useApp()
+  const custom = settings?.doc_kinds ?? []
+  const isAdmin = hasRole(user, 'admin')
   const [kind, setKind] = useState('national_id')
+  const [newName, setNewName] = useState('')
+  const [newSensitive, setNewSensitive] = useState(false)
+  // المستند بيتخزن بمفتاح النوع الجاهز، أو باسم النوع المضاف نفسه
+  const customKind = custom.find((c) => c.name === kind)
+  const sensitive = kind === NEW_KIND ? newSensitive : customKind ? customKind.sensitive : SENSITIVE_DOC_KINDS.has(kind)
   const [file, setFile] = useState<File | null>(null)
   const { busy, act } = useAction()
   const [removing, setRemoving] = useState<FamilyFull['documents'][number] | null>(null)
@@ -288,8 +298,22 @@ function DocsTab({ f, reload, canEdit }: { f: FamilyFull; reload: () => void; ca
   }, 'اتشال المستند')
   const upload = () => act(async () => {
     if (!file) throw new Error('اختار الملف')
-    await repo.addDocument(f.id, kind, file, SENSITIVE_DOC_KINDS.has(kind))
-    setFile(null); reload()
+    let k = kind
+    if (kind === NEW_KIND) {
+      const name = newName.trim()
+      if (name.length < 2) throw new Error('اكتب اسم نوع المستند')
+      const builtIn = Object.entries(DOC_KINDS).find(([, v]) => v === name)?.[0]
+      k = builtIn ?? name
+      // المدير بس اللي يحفظ النوع للكل — غيره بيستخدمه للمستند ده بس
+      if (!builtIn && isAdmin && settings && !custom.some((c) => c.name === name)) {
+        await repo.saveSettings({ ...settings, doc_kinds: [...custom, { name, sensitive: newSensitive }] })
+        await refreshRefs()
+      }
+    }
+    await repo.addDocument(f.id, k, file, kind === NEW_KIND ? newSensitive : sensitive)
+    setFile(null); setNewName(''); setNewSensitive(false)
+    if (kind === NEW_KIND) setKind(k)
+    reload()
   }, 'اترفع المستند')
   const [preview, setPreview] = useState<{ name: string; url: string } | null>(null)
   const [broken, setBroken] = useState(false)
@@ -348,15 +372,26 @@ function DocsTab({ f, reload, canEdit }: { f: FamilyFull; reload: () => void; ca
         <div className="space-y-3">
           <Field label="نوع المستند">
             <select className="field" value={kind} onChange={(e) => setKind(e.target.value)}>
-              {Object.entries(DOC_KINDS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+              {Object.entries(DOC_KINDS).filter(([k]) => k !== 'other').map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+              {custom.map((c) => <option key={c.name} value={c.name}>{c.name}</option>)}
+              <option value="other">{DOC_KINDS.other}</option>
+              <option value={NEW_KIND}>＋ نوع جديد…</option>
             </select>
           </Field>
+          {kind === NEW_KIND && (
+            <div className="space-y-2.5 rounded-lg bg-paper p-3">
+              <Field label="اسم النوع" hint={isAdmin ? 'هيتحفظ ويظهر في القايمة للكل' : 'هيتسجّل للمستند ده — المدير يقدر يضيفه للقايمة من الإعدادات'}>
+                <input className="field" autoFocus placeholder="مثلًا: شهادة قيد مدرسي" value={newName} onChange={(e) => setNewName(e.target.value)} />
+              </Field>
+              <Check checked={newSensitive} onChange={setNewSensitive}>مستند حساس</Check>
+            </div>
+          )}
           <label className="flex cursor-pointer flex-col items-center gap-1 rounded-lg border-2 border-dashed border-line px-3 py-5 text-center text-sm text-ink-soft hover:border-brand">
             <Upload className="h-5 w-5" />
             {file ? file.name : 'صوّر أو اختار ملف'}
             <input type="file" accept="image/*,application/pdf" capture="environment" className="sr-only" onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
           </label>
-          {SENSITIVE_DOC_KINDS.has(kind) && <p className="flex items-center gap-1 text-xs text-bad"><Lock className="h-3 w-3" /> هيتحفظ كمستند حساس</p>}
+          {sensitive && <p className="flex items-center gap-1 text-xs text-bad"><Lock className="h-3 w-3" /> هيتحفظ كمستند حساس — يشوفه المدير واللجنة والباحث بس</p>}
           <Button kind="primary" className="w-full" busy={busy} disabled={!file} onClick={upload}>رفع</Button>
         </div>
       </Panel>

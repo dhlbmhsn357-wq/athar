@@ -1,6 +1,7 @@
-import { Plus } from 'lucide-react'
+import { Lock, Plus } from 'lucide-react'
 import { useState } from 'react'
-import { Button, ErrorBox, Field, Loading, Modal, PageHeader, Panel } from '../components/ui'
+import { Button, Check, ErrorBox, Field, Loading, Modal, PageHeader, Panel } from '../components/ui'
+import { DOC_KINDS, SENSITIVE_DOC_KINDS } from '../lib/labels'
 import { repo } from '../lib/db'
 import { useApp } from '../lib/store'
 import { areaSubtree } from '../lib/permissions'
@@ -16,6 +17,7 @@ export default function SettingsPage() {
       <QuorumPanel />
       <StoragePanel />
       <CategoriesPanel />
+      <DocKindsPanel />
       <AreasPanel />
       {repo.mode === 'demo' && <DemoPanel />}
     </div>
@@ -183,6 +185,79 @@ function CategoriesPanel() {
       </Modal>
       {del && <DeleteRecord entity="category" id={del.id} name={del.name}
         onClose={() => setDel(null)} onDone={refreshRefs} />}
+    </Panel>
+  )
+}
+
+/** أنواع المستندات: الجاهزة ثابتة، والجمعية تضيف اللي محتاجاه */
+function DocKindsPanel() {
+  const { settings, refreshRefs } = useApp()
+  const custom = settings?.doc_kinds ?? []
+  const [adding, setAdding] = useState(false)
+  const [name, setName] = useState('')
+  const [sensitive, setSensitive] = useState(false)
+  const [removing, setRemoving] = useState<string | null>(null)
+  const { busy, act } = useAction()
+
+  const write = (doc_kinds: NonNullable<typeof settings>['doc_kinds']) => act(async () => {
+    await repo.saveSettings({ ...settings!, doc_kinds })
+    await refreshRefs()
+    setAdding(false); setRemoving(null); setName(''); setSensitive(false)
+  }, 'اتحفظت أنواع المستندات')
+
+  const add = () => {
+    const n = name.trim()
+    if (n.length < 2) return act(async () => { throw new Error('اكتب اسم النوع') })
+    if (Object.values(DOC_KINDS).includes(n) || custom.some((c) => c.name === n)) {
+      return act(async () => { throw new Error('النوع ده موجود بالفعل') })
+    }
+    return write([...custom, { name: n, sensitive }])
+  }
+
+  return (
+    <Panel title="أنواع المستندات" actions={
+      <Button kind="ghost" onClick={() => { setName(''); setSensitive(false); setAdding(true) }}>
+        <Plus className="h-4 w-4" /> نوع جديد
+      </Button>}>
+      <p className="mb-3 text-sm text-ink-soft">
+        بتظهر في «رفع مستند» في صفحة الحالة. المستند الحساس يشوفه المدير واللجنة والباحث بس.
+      </p>
+      <ul className="divide-y divide-line text-sm">
+        {Object.entries(DOC_KINDS).map(([k, v]) => (
+          <li key={k} className="flex items-center justify-between py-2">
+            <span className="flex items-center gap-1.5">{SENSITIVE_DOC_KINDS.has(k) && <Lock className="h-3.5 w-3.5 text-bad" />}{v}</span>
+            <span className="text-xs text-ink-faint">جاهز</span>
+          </li>
+        ))}
+        {custom.map((c) => (
+          <li key={c.name} className="flex items-center justify-between py-1.5">
+            <span className="flex items-center gap-1.5">{c.sensitive && <Lock className="h-3.5 w-3.5 text-bad" />}{c.name}</span>
+            <span className="flex gap-1">
+              <Button kind="ghost" onClick={() => write(custom.map((x) => x.name === c.name ? { ...x, sensitive: !x.sensitive } : x))}>
+                {c.sensitive ? 'خليه عادي' : 'خليه حساس'}
+              </Button>
+              <DeleteButton onClick={() => setRemoving(c.name)} label="" />
+            </span>
+          </li>
+        ))}
+      </ul>
+
+      <Modal open={adding} onClose={() => setAdding(false)} title="نوع مستند جديد"
+        footer={<><Button kind="primary" busy={busy} onClick={add}>حفظ</Button><Button kind="ghost" onClick={() => setAdding(false)}>إلغاء</Button></>}>
+        <div className="space-y-3">
+          <Field label="اسم النوع" hint="زي: شهادة قيد مدرسي · روشتة علاج · بحث اجتماعي من الشؤون">
+            <input className="field" autoFocus maxLength={40} value={name} onChange={(e) => setName(e.target.value)} />
+          </Field>
+          <Check checked={sensitive} onChange={setSensitive}>مستند حساس (يشوفه المدير واللجنة والباحث بس)</Check>
+        </div>
+      </Modal>
+      <Modal open={!!removing} onClose={() => setRemoving(null)} title="حذف نوع مستند" sub={removing ?? ''}
+        footer={<><Button kind="danger" busy={busy} onClick={() => write(custom.filter((c) => c.name !== removing))}>حذف</Button>
+          <Button kind="ghost" onClick={() => setRemoving(null)}>رجوع</Button></>}>
+        <p className="text-sm text-ink-soft">
+          النوع هيختفي من القايمة بس. المستندات اللي اترفعت بيه قبل كده بتفضل زي ما هي وباسمه.
+        </p>
+      </Modal>
     </Panel>
   )
 }

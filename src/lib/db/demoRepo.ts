@@ -82,7 +82,7 @@ function migrate(s: DemoState): DemoState {
     dues: s.dues ?? [],
     allocations: s.allocations ?? [],
     receiptSeq: s.receiptSeq ?? 0,
-    settings: { ...s.settings, org_name: s.settings?.org_name ?? 'الجمعية الخيرية', approval_mode: s.settings?.approval_mode ?? 'committee' },
+    settings: { ...s.settings, org_name: s.settings?.org_name ?? 'الجمعية الخيرية', approval_mode: s.settings?.approval_mode ?? 'committee', doc_kinds: s.settings?.doc_kinds ?? [] },
   }
 }
 

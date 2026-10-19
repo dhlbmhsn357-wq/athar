@@ -170,7 +170,13 @@ export interface Quorum { mode: 'count' | 'percent'; normal: number; urgent: num
  */
 export type ApprovalMode = 'committee' | 'direct'
 
-export interface Settings { quorum: Quorum; review_months: number; org_name: string; approval_mode: ApprovalMode }
+/** نوع مستند ضافته الجمعية — بيتخزن في المستند باسمه */
+export interface DocKind { name: string; sensitive: boolean }
+export interface Settings {
+  quorum: Quorum; review_months: number; org_name: string; approval_mode: ApprovalMode
+  /** أنواع مستندات زيادة على الأنواع الجاهزة */
+  doc_kinds: DocKind[]
+}
 
 export interface FamilyFilter {
   q?: string

@@ -208,12 +208,14 @@ export class SupabaseRepo implements Repo {
       review_months: Number(get('review_months') ?? 6),
       org_name: String(get('org_name') ?? 'الجمعية الخيرية'),
       approval_mode: (get('approval_mode') as Settings['approval_mode']) ?? 'committee',
+      doc_kinds: Array.isArray(get('doc_kinds')) ? (get('doc_kinds') as Settings['doc_kinds']) : [],
     }
   }
   async saveSettings(s: Settings) {
     check(await this.sb.from('settings').upsert([
       { key: 'quorum', value: s.quorum }, { key: 'review_months', value: s.review_months },
       { key: 'org_name', value: s.org_name }, { key: 'approval_mode', value: s.approval_mode },
+      { key: 'doc_kinds', value: s.doc_kinds ?? [] },
     ]))
   }
   async listUsers() {
