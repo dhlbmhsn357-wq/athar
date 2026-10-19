@@ -1,10 +1,11 @@
-import { CheckCircle2, FileText, Lock, Pencil, Phone, Plus, Send, Trash2, Upload, XCircle } from 'lucide-react'
+import { CheckCircle2, FileText, Lock, Pencil, Phone, Plus, Send, Trash2, XCircle } from 'lucide-react'
 import { useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import RequestCard from '../components/RequestCard'
 import { DeleteButton, DeleteRecord } from '../components/DeleteRecord'
 import { FamilyAid } from './Aid'
 import TaskModal from '../components/TaskModal'
+import FilePicker from '../components/FilePicker'
 import { Button, Check, Chip, Empty, ErrorBox, Field, Loading, Modal, NeedGauge, Panel, StatusBadge, Tabs } from '../components/ui'
 import { repo } from '../lib/db'
 import {
@@ -386,11 +387,7 @@ function DocsTab({ f, reload, canEdit }: { f: FamilyFull; reload: () => void; ca
               <Check checked={newSensitive} onChange={setNewSensitive}>مستند حساس</Check>
             </div>
           )}
-          <label className="flex cursor-pointer flex-col items-center gap-1 rounded-lg border-2 border-dashed border-line px-3 py-5 text-center text-sm text-ink-soft hover:border-brand">
-            <Upload className="h-5 w-5" />
-            {file ? file.name : 'صوّر أو اختار ملف'}
-            <input type="file" accept="image/*,application/pdf" capture="environment" className="sr-only" onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
-          </label>
+          <FilePicker file={file} onFile={setFile} accept="image/*,application/pdf" label="صوّر أو اختار ملف" />
           {sensitive && <p className="flex items-center gap-1 text-xs text-bad"><Lock className="h-3 w-3" /> هيتحفظ كمستند حساس — يشوفه المدير واللجنة والباحث بس</p>}
           <Button kind="primary" className="w-full" busy={busy} disabled={!file} onClick={upload}>رفع</Button>
         </div>

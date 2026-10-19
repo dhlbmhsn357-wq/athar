@@ -1,10 +1,11 @@
-import { CheckCircle2, HandHeart, RefreshCw, Search, Upload, XCircle } from 'lucide-react'
+import { CheckCircle2, HandHeart, RefreshCw, Search, XCircle } from 'lucide-react'
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import {
   Button, Chip, Empty, ErrorBox, Field, Loading, Modal, PageHeader, Panel,
 } from '../components/ui'
 import { repo } from '../lib/db'
+import FilePicker from '../components/FilePicker'
 import { digitsOnly } from '../lib/arabic'
 import { AID_TYPE_LABEL, date, money } from '../lib/labels'
 import { hasRole } from '../lib/permissions'
@@ -236,19 +237,16 @@ function DeliverModal({ row, onClose, onDone }: { row: AidRow; onClose: () => vo
           <input className="field" value={note} onChange={(e) => setNote(e.target.value)} />
         </Field>
 
-        <Field label="توثيق (اختياري)" hint="صورة الإيصال أو الاستلام — بتتصغّر لوحدها قبل الرفع">
-          <label className="flex cursor-pointer items-center justify-center gap-2 rounded-lg border-2 border-dashed border-line px-3 py-4 text-center text-sm text-ink-soft hover:border-brand">
-            <Upload className="h-4 w-4" />
-            {proof ? proof.name : 'صوّر أو اختار صورة'}
-            <input type="file" accept="image/*" capture="environment" className="sr-only"
-              onChange={(e) => pick(e.target.files?.[0] ?? null)} />
-          </label>
+        <div>
+          <span className="label">توثيق (اختياري)</span>
+          <FilePicker file={proof} onFile={pick} accept="image/*" label="صوّر أو اختار صورة" />
           {small && small.after < small.before && (
             <p className="mt-1 text-xs text-ok">
               اتصغّرت من {fileSize(small.before)} لـ {fileSize(small.after)}
             </p>
           )}
-        </Field>
+          <span className="mt-1.5 block text-xs text-ink-faint">صورة الإيصال أو الاستلام — بتتصغّر لوحدها قبل الرفع</span>
+        </div>
       </div>
     </Modal>
   )
