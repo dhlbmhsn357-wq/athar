@@ -1,3 +1,4 @@
+import { toLatinDigits } from './arabic'
 /**
  * رابط واتساب برسالة جاهزة.
  * الأرقام المصرية بتتكتب 01xxxxxxxxx، وواتساب عايزها بكود الدولة من غير صفر.
@@ -6,7 +7,7 @@ const EG = '20'
 
 /** يحوّل الرقم للصيغة الدولية، أو null لو مش رقم صالح */
 export function toIntl(phone: string | null | undefined): string | null {
-  const d = (phone ?? '').replace(/\D/g, '')
+  const d = toLatinDigits(phone ?? '').replace(/\D/g, '')
   if (!d) return null
   if (d.startsWith('00')) return d.slice(2)
   if (d.startsWith(EG) && d.length >= 12) return d

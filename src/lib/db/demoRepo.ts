@@ -1,5 +1,5 @@
 import { needScore } from '../needScore'
-import { arNorm } from '../arabic'
+import { arNorm, toLatinDigits } from '../arabic'
 import { compressImage } from '../image'
 import { addMonths, cairoDate, cairoPeriod, daysInMonth, thisMonth, today } from '../period'
 import { canEditFamily, canSeeFamily, hasRole, supervisedAreas, type FamilyAccess } from '../permissions'
@@ -260,7 +260,7 @@ export class DemoRepo implements Repo {
     await delay()
     let rows = this.visible(this.me())
     if (f.q) {
-      const raw = f.q.trim()
+      const raw = toLatinDigits(f.q).trim()
       const name = arNorm(raw)
       const digits = raw.replace(/\D/g, '')
       rows = rows.filter((x) =>
@@ -849,7 +849,7 @@ export class DemoRepo implements Repo {
       throw new Error('المتبرعين لمسؤول المتبرعين والخزينة')
     }
     if (hasRole(this.me(), 'admin', 'donor_officer', 'treasurer') && this.ensureDues(thisMonth())) this.save()
-    const raw = (q ?? '').trim()
+    const raw = toLatinDigits(q ?? '').trim()
     const name = arNorm(raw)
     const digits = raw.replace(/\D/g, '')
     const dues = this.liveDues()

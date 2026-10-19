@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { Button, Check, ErrorBox, Field, Loading, NeedGauge, PageHeader, Panel } from '../components/ui'
 import { repo } from '../lib/db'
+import { toLatinDigits } from '../lib/arabic'
 import { HOUSING_LABEL, RELATIONS } from '../lib/labels'
 import { needScore } from '../lib/needScore'
 import { useApp } from '../lib/store'
@@ -14,7 +15,6 @@ import { useAction } from '../lib/useAsync'
 type MemberDraft = FamilyInput['members'][number]
 const emptyMember = (): MemberDraft => ({ name: '', relation: 'ابن', birth_date: null, is_orphan: false, health_note: null, education: null })
 
-const toLatinDigits = (s: string) => s.replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)))
 
 export default function FamilyForm() {
   const { id } = useParams()

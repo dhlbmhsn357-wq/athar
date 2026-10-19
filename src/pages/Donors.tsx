@@ -6,6 +6,7 @@ import { CollectModal, DonorStatementModal } from '../components/MoneyModals'
 import { allocText, METHOD, MONEY_TYPE } from '../lib/money'
 import { Button, Chip, Empty, ErrorBox, Field, Loading, Modal, PageHeader, Panel } from '../components/ui'
 import { repo } from '../lib/db'
+import { digitsOnly, toLatinDigits } from '../lib/arabic'
 import { money } from '../lib/labels'
 import { hasRole } from '../lib/permissions'
 import { useApp } from '../lib/store'
@@ -357,7 +358,7 @@ function DonorModal({ row, onClose, onDone }: { row: DonorRow | null; onClose: (
         <div className="grid gap-4 md:grid-cols-2">
           <Field label="الاسم"><input className="field" autoFocus value={f.name} onChange={(e) => up({ name: e.target.value })} /></Field>
           <Field label="رقم الواتساب" hint="منه بيتبعت التذكير الشهري">
-            <input className="field num" dir="ltr" inputMode="tel" placeholder="01xxxxxxxxx" value={f.phone} onChange={(e) => up({ phone: e.target.value })} />
+            <input className="field num" dir="ltr" inputMode="tel" placeholder="01xxxxxxxxx" value={f.phone} onChange={(e) => up({ phone: toLatinDigits(e.target.value) })} />
           </Field>
         </div>
 
@@ -384,7 +385,7 @@ function DonorModal({ row, onClose, onDone }: { row: DonorRow | null; onClose: (
             <div className="grid gap-4 sm:grid-cols-2">
               <Field label="المبلغ الشهري (ج.م)">
                 <input className="field num" inputMode="numeric" value={f.monthly || ''}
-                  onChange={(e) => up({ monthly: Number(e.target.value.replace(/\D/g, '')) || 0 })} />
+                  onChange={(e) => up({ monthly: Number(digitsOnly(e.target.value)) || 0 })} />
               </Field>
               <Field label="بيبدأ من شهر" hint={f.start === cur ? 'الشهر ده بيتحسب عليه' : 'الشهور اللي قبله مش بتتحسب عليه'}>
                 <select className="field" value={f.start} onChange={(e) => up({ start: e.target.value })}>

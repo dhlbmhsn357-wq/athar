@@ -1,5 +1,5 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js'
-import { arNorm } from '../arabic'
+import { arNorm, toLatinDigits } from '../arabic'
 import { compressImage } from '../image'
 import { STATUS_LABEL } from '../labels'
 import { areaSubtree } from '../permissions'
@@ -235,7 +235,7 @@ export class SupabaseRepo implements Repo {
     let q = this.sb.from('families').select(cols, { count: 'exact' }).is('deleted_at', null)
     if (f.q) {
       // PostgREST بيفسّر الرموز دي جوه or(...) — بنشيلها عشان البحث ما يكسرش
-      const raw = f.q.trim().replace(/[%,()*{}\\"'.]/g, ' ').trim()
+      const raw = toLatinDigits(f.q).trim().replace(/[%,()*{}\\"'.]/g, ' ').trim()
       const name = arNorm(raw)          // «احمد» تلاقي «أحمد»
       const digits = raw.replace(/\D/g, '')
       const or: string[] = []
@@ -700,7 +700,7 @@ export class SupabaseRepo implements Repo {
       due: PledgeDue | null; open_dues: PledgeDue[]
       arrears: number | string; month_paid: number | string; month_count: number; month_last_at: string | null
     }
-    const rows = check(await this.sb.rpc('donors_month', { p_period: period, p_q: q?.trim() || null })) as Raw[]
+    const rows = check(await this.sb.rpc('donors_month', { p_period: period, p_q: toLatinDigits(q ?? '').trim() || null })) as Raw[]
     const dueNum = (d: PledgeDue): PledgeDue => ({ ...d, expected_amount: Number(d.expected_amount), paid_amount: Number(d.paid_amount) })
     return rows.map((r) => ({
       donor: { id: r.id, name: r.name, phone: r.phone, notes: r.notes, is_anonymous: false, created_at: r.created_at },

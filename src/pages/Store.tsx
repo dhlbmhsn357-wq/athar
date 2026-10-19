@@ -10,7 +10,7 @@ import {
 } from '../components/ui'
 import { repo } from '../lib/db'
 import { date, money } from '../lib/labels'
-import { arNorm } from '../lib/arabic'
+import { arNorm, digitsOnly, decimalOnly } from '../lib/arabic'
 import { monthOptions, thisMonth, today } from '../lib/period'
 import { hasRole } from '../lib/permissions'
 import { useApp } from '../lib/store'
@@ -208,7 +208,7 @@ function ItemModal({ item, cats, onClose, onDone }: {
         </Field>
         <Field label="القيمة التقديرية للوحدة (ج.م)" hint="بتستخدم في تقدير قيمة المخزن">
           <input className="field num" inputMode="numeric" value={f.est_value || ''}
-            onChange={(e) => up({ est_value: Number(e.target.value.replace(/\D/g, '')) || 0 })} />
+            onChange={(e) => up({ est_value: Number(digitsOnly(e.target.value)) || 0 })} />
         </Field>
       </div>
     </Modal>
@@ -321,7 +321,7 @@ function MoveModal({ item, dir, onClose, onDone }: {
             )}
             <Field label="القيمة التقديرية للكمية دي (ج.م)" hint={item.est_value > 0 ? `من سعر الصنف: ${money(est)}` : 'اختياري'}>
               <input className="field num" inputMode="numeric" placeholder={est ? String(est) : ''} value={value ?? ''}
-                onChange={(e) => setValue(e.target.value.trim() ? Number(e.target.value.replace(/[^\d.]/g, '')) || 0 : null)} />
+                onChange={(e) => setValue(e.target.value.trim() ? Number(decimalOnly(e.target.value)) || 0 : null)} />
             </Field>
           </>
         ) : (

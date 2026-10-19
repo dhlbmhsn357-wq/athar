@@ -2,6 +2,7 @@ import clsx from 'clsx'
 import { AlertTriangle, Receipt as ReceiptIcon } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { repo } from '../lib/db'
+import { decimalOnly } from '../lib/arabic'
 import { money } from '../lib/labels'
 import { addMonths, thisMonth, today } from '../lib/period'
 import { allocText, METHOD, MONEY_TYPE } from '../lib/money'
@@ -177,7 +178,7 @@ export function CollectModal({ row, donors, period, onClose, onDone }: {
         <div className="grid gap-4 md:grid-cols-2">
           <Field label="المبلغ (ج.م)" hint={chosen ? `الباقي على ${periodLabel(chosen.period)} ${money(chosen.remaining)}` : undefined}>
             <input className="field num" inputMode="decimal" value={amount || ''}
-              onChange={(e) => setAmount(Number(e.target.value.replace(/[^\d.]/g, '')) || 0)} />
+              onChange={(e) => setAmount(Number(decimalOnly(e.target.value)) || 0)} />
           </Field>
           {!target && (
             <Field label="الصندوق" hint="الفلوس هتدخل الصندوق ده">
@@ -248,7 +249,7 @@ export function ExpenseModal({ funds, onClose, onDone }: {
         <div className="grid gap-4 md:grid-cols-2">
           <Field label="المبلغ (ج.م)">
             <input className="field num" inputMode="decimal" value={amount || ''}
-              onChange={(e) => setAmount(Number(e.target.value.replace(/[^\d.]/g, '')) || 0)} />
+              onChange={(e) => setAmount(Number(decimalOnly(e.target.value)) || 0)} />
           </Field>
           <Field label="من صندوق">
             <select className="field" value={fundId} onChange={(e) => setFundId(e.target.value)}>

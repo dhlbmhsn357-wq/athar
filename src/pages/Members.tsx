@@ -4,6 +4,7 @@ import { useMemo, useState } from 'react'
 import { Avatar, Button, Check, Chip, Empty, Field, Modal, PageHeader, Toggle } from '../components/ui'
 import { normalizeUsername, passwordError, usernameError } from '../lib/accounts'
 import { repo } from '../lib/db'
+import { toLatinDigits } from '../lib/arabic'
 import { DAYS, ROLE_LABEL, SKILLS } from '../lib/labels'
 import { useApp } from '../lib/store'
 import type { AppUser, Role, UserRole, Volunteer } from '../lib/types'
@@ -192,7 +193,7 @@ function AddMember({ onClose, onDone }: { onClose: () => void; onDone: () => Pro
       <div className="space-y-5">
         <div className="grid gap-4 md:grid-cols-2">
           <Field label="الاسم"><input id="add-name" className="field" value={f.full_name} onChange={(e) => up({ full_name: e.target.value })} /></Field>
-          <Field label="التليفون"><input id="add-phone" className="field num" dir="ltr" inputMode="tel" value={f.phone} onChange={(e) => up({ phone: e.target.value })} /></Field>
+          <Field label="التليفون"><input id="add-phone" className="field num" dir="ltr" inputMode="tel" value={f.phone} onChange={(e) => up({ phone: toLatinDigits(e.target.value) })} /></Field>
           <Field label="اسم المستخدم" hint="بالإنجليزي: حروف وأرقام ونقطة">
             <input id="add-username" className="field" dir="ltr" autoCapitalize="none" spellCheck={false} placeholder="yousef" value={f.username} onChange={(e) => up({ username: normalizeUsername(e.target.value) })} />
           </Field>
@@ -234,7 +235,7 @@ function EditMember({ user, volunteer, onClose, onDone }: { user: AppUser; volun
       <div className="space-y-6">
         <div className="grid gap-4 md:grid-cols-2">
           <Field label="الاسم"><input id="edit-name" className="field" value={f.full_name} onChange={(e) => setF({ ...f, full_name: e.target.value })} /></Field>
-          <Field label="التليفون"><input id="edit-phone" className="field num" dir="ltr" value={f.phone} onChange={(e) => setF({ ...f, phone: e.target.value })} /></Field>
+          <Field label="التليفون"><input id="edit-phone" className="field num" dir="ltr" value={f.phone} onChange={(e) => setF({ ...f, phone: toLatinDigits(e.target.value) })} /></Field>
         </div>
         <div>
           <span className="label">الأدوار</span>

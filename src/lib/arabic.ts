@@ -24,3 +24,21 @@ export function arNorm(text: string): string {
     .trim()
     .toLowerCase()
 }
+
+/**
+ * الأرقام العربي (٠١٢٣) والفارسي (۰۱۲۳) ← إنجليزي، والفاصلة العشرية «٫» ← «.».
+ * كيبورد التليفون العربي بيكتب «٢٧٧٠٩» — من غير التحويل ده البحث بالرقم القومي
+ * أو التليفون كان بيرمي الأرقام خالص، وخانة المبلغ كانت بتبقى صفر.
+ */
+export function toLatinDigits(text: string): string {
+  return (text ?? '')
+    .replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x0660))
+    .replace(/[۰-۹]/g, (d) => String(d.charCodeAt(0) - 0x06f0))
+    .replace(/٫/g, '.')
+}
+
+/** الأرقام بس (بعد التحويل) — للخانات اللي بتاخد عدد صحيح */
+export const digitsOnly = (text: string) => toLatinDigits(text).replace(/\D/g, '')
+
+/** رقم بكسور (بعد التحويل) — لخانات المبالغ */
+export const decimalOnly = (text: string) => toLatinDigits(text).replace(/[^\d.]/g, '')

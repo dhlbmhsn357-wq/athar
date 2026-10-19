@@ -4,6 +4,7 @@ import { useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Button, Check, Field, PageHeader, Panel } from '../components/ui'
 import { repo } from '../lib/db'
+import { toLatinDigits } from '../lib/arabic'
 import { date } from '../lib/labels'
 import { useApp, userName } from '../lib/store'
 import type { ImportResult, ImportRow } from '../lib/types'
@@ -22,7 +23,7 @@ const FIELDS: { key: Key; label: string; required?: boolean; guess: RegExp }[] =
   { key: 'notes', label: 'ملاحظات', guess: /ملاحظ/ },
 ]
 
-const latin = (s: string) => s.replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)))
+const latin = toLatinDigits
 function normPhone(p: string) {
   let d = latin(p).replace(/\D/g, '')
   if (d.startsWith('20') && d.length === 12) d = d.slice(2)

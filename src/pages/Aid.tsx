@@ -5,6 +5,7 @@ import {
   Button, Chip, Empty, ErrorBox, Field, Loading, Modal, PageHeader, Panel,
 } from '../components/ui'
 import { repo } from '../lib/db'
+import { digitsOnly } from '../lib/arabic'
 import { AID_TYPE_LABEL, date, money } from '../lib/labels'
 import { hasRole } from '../lib/permissions'
 import { areaName, useApp, userName } from '../lib/store'
@@ -219,7 +220,7 @@ function DeliverModal({ row, onClose, onDone }: { row: AidRow; onClose: () => vo
             hint={amount < rest ? `هيفضل باقي ${money(rest - amount)} ينفع تسجّله بعدين` : `الباقي كله ${money(rest)}`}>
             <div className="flex gap-2">
               <input className="field num" inputMode="numeric" value={amount || ''}
-                onChange={(e) => setAmount(Math.min(rest, Number(e.target.value.replace(/\D/g, '')) || 0))} />
+                onChange={(e) => setAmount(Math.min(rest, Number(digitsOnly(e.target.value)) || 0))} />
               {amount !== rest && <Button type="button" onClick={() => setAmount(rest)}>الباقي كله</Button>}
             </div>
           </Field>
@@ -472,7 +473,7 @@ function PlanModal({ familyId, plan, onClose, onDone }: {
         </Field>
         <Field label="المبلغ الشهري (ج.م)" hint="سيبه صفر لو المساعدة عينية">
           <input className="field num" inputMode="numeric" value={f.amount || ''}
-            onChange={(e) => up({ amount: Number(e.target.value.replace(/\D/g, '')) || 0 })} />
+            onChange={(e) => up({ amount: Number(digitsOnly(e.target.value)) || 0 })} />
         </Field>
         <Field label="يوم الاستحقاق" hint="من ١ لـ ٣١ — والشهر القصير بياخد آخر يوم فيه">
           <input type="number" min={1} max={31} className="field num" value={f.due_day}
@@ -534,7 +535,7 @@ function OneOffModal({ familyId, onClose, onDone }: { familyId: string; onClose:
         </Field>
         <Field label="المبلغ (ج.م)" hint="سيبه صفر لو عينية">
           <input className="field num" inputMode="numeric" value={f.amount || ''}
-            onChange={(e) => up({ amount: Number(e.target.value.replace(/\D/g, '')) || 0 })} />
+            onChange={(e) => up({ amount: Number(digitsOnly(e.target.value)) || 0 })} />
         </Field>
         <Field label="التاريخ">
           <input type="date" className="field num" value={f.on_date}
