@@ -52,5 +52,7 @@ export const can = {
   import: (u: AppUser | null) => hasRole(u, 'admin', 'supervisor'),
   reports: (u: AppUser | null) => hasRole(u, 'admin', 'supervisor', 'committee', 'auditor', 'treasurer', 'donor_officer'),
   settings: (u: AppUser | null) => hasRole(u, 'admin'),
+  /** تنزيل مستندات حالات كتير مرة واحدة — فيها أرقام قومية */
+  bulkDocuments: (u: AppUser | null) => hasRole(u, 'admin', 'committee'),
   seeAllFamilies: (u: AppUser | null) => hasRole(u, 'admin', 'committee', 'auditor', 'supervisor', 'researcher'),
 }

@@ -1,4 +1,4 @@
-import { Lock, Plus } from 'lucide-react'
+import { Download, Lock, Plus } from 'lucide-react'
 import { useState } from 'react'
 import { Button, Check, ErrorBox, Field, Loading, Modal, PageHeader, Panel } from '../components/ui'
 import { DOC_KINDS, SENSITIVE_DOC_KINDS } from '../lib/labels'
@@ -7,6 +7,7 @@ import { useApp } from '../lib/store'
 import { areaSubtree } from '../lib/permissions'
 import type { Area, Category, Settings } from '../lib/types'
 import { DeleteButton, DeleteRecord } from '../components/DeleteRecord'
+import DocsDownload from '../components/DocsDownload'
 import { useAction, useAsync } from '../lib/useAsync'
 import { fileSize } from '../lib/image'
 
@@ -114,6 +115,7 @@ const FREE_LIMIT = 1024 * 1024 * 1024
 
 function StoragePanel() {
   const { data, loading, error, reload } = useAsync(() => repo.storageUsage(), [])
+  const [dl, setDl] = useState(false)
   if (loading && !data) return <Panel title="مساحة الملفات"><Loading rows={2} /></Panel>
   if (error) return <Panel title="مساحة الملفات"><ErrorBox text={error} retry={reload} /></Panel>
   const u = data!
@@ -131,13 +133,20 @@ function StoragePanel() {
       </div>
       <p className="mt-3 text-[13px] text-ink-soft">
         الصور بتتصغّر لوحدها قبل الرفع (الضلع الأطول ١٦٠٠ بكسل) — صورة البطاقة بتبقى
-        حوالي ٢٠٠ كيلو بدل ٤ ميجا، والبطاقة لسه مقروءة. يعني المساحة دي بتكفي آلاف الصور.
+        حوالي ٥٠ كيلو بدل ٤ ميجا، والبطاقة لسه مقروءة. يعني المساحة دي بتكفي آلاف الصور.
       </p>
       {u.removed_bytes > 0 && (
         <p className="mt-1 text-[13px] text-ink-faint">
           وفيه {fileSize(u.removed_bytes)} لملفات اتشالت من الشاشات لكن لسه في التخزين.
         </p>
       )}
+      <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-line pt-4">
+        <p className="text-[13px] text-ink-soft">نسخة من كل مستندات الحالات على جهازك، مترتبة بالتصنيف والحالة.</p>
+        <Button onClick={() => setDl(true)} disabled={!u.files}><Download className="h-4 w-4" /> نزّل كل المستندات</Button>
+      </div>
+      <DocsDownload open={dl} onClose={() => setDl(false)}
+        title="تنزيل كل المستندات" label="مستندات أثر - كل الحالات" scope="all"
+        load={() => repo.familyDocuments({ filter: { sort: 'name' } })} />
     </Panel>
   )
 }

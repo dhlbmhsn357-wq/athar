@@ -4,7 +4,7 @@ import { compressImage } from '../image'
 import { STATUS_LABEL } from '../labels'
 import { areaSubtree } from '../permissions'
 import type {
-  AppUser, ApprovalRequest, Area, Category, DashboardStats, DocumentRec, Duplicate, Family, FamilyFilter,
+  AppUser, ApprovalRequest, Area, Category, DashboardStats, DocumentRec, Duplicate, Family, FamilyDocs, FamilyFilter,
   FamilyFull, FamilyInput, FamilyStatus, ImportBatch, ImportResult, ImportRow, MemberUpdate, NewMember, Settings, Task,
   Volunteer, VoteChoice,
   Donation, DonorInput, DonorRow, MonthReport, MonthSummary, Pledge, PledgeDue, Receipt, Fund, MoneyMoves, DonorStatement,
@@ -20,6 +20,14 @@ const FAMILY_COLS = 'id,code,head_name,national_id,phones,address,landmark,area_
 type FamilyRow = Omit<Family, 'category_ids'> & { family_categories: { category_id: string }[] }
 const toFamily = ({ family_categories, ...f }: FamilyRow): Family =>
   ({ ...f, monthly_income: Number(f.monthly_income), rent: Number(f.rent), category_ids: family_categories.map((c) => c.category_id) })
+
+/** اسم الملف الأصلي — والقديم اللي مالوش اسم بيتاخد من مفتاح التخزين */
+const docName = (d: { file_name?: string | null; storage_path: string }) =>
+  d.file_name || d.storage_path.split('/').pop()?.replace(/^[0-9a-f-]{36}-/, '') || d.storage_path
+
+/** PostgREST بيرجّع ١٠٠٠ صف بالكتير في الطلب، وقايمة in() الطويلة بتكسر طول الرابط */
+const PAGE_ROWS = 1000
+const IN_CHUNK = 150
 
 /**
  * رسايل RLS بتطلع بالإنجليزي ومابتقولش للمستخدم يعمل إيه.
@@ -228,11 +236,11 @@ export class SupabaseRepo implements Repo {
   }
 
   // ---------- الحالات ----------
-  async listFamilies(f: FamilyFilter) {
-    const size = f.pageSize ?? 25
-    const page = f.page ?? 0
-    const cols = f.category_id ? FAMILY_COLS.replace('family_categories(', 'family_categories!inner(') : FAMILY_COLS
-    let q = this.sb.from('families').select(cols, { count: 'exact' }).is('deleted_at', null)
+  /** استعلام الحالات بفلتر القايمة — نفسه للعرض وللتنزيل */
+  private async familiesQuery(cols: string, f: FamilyFilter, count: boolean) {
+    const cats = f.category_ids?.filter(Boolean) ?? []
+    if (cats.length) cols = cols.replace('family_categories(', 'family_categories!inner(')
+    let q = this.sb.from('families').select(cols, count ? { count: 'exact' } : undefined).is('deleted_at', null)
     if (f.q) {
       // PostgREST بيفسّر الرموز دي جوه or(...) — بنشيلها عشان البحث ما يكسرش
       const raw = toLatinDigits(f.q).trim().replace(/[%,()*{}\\"'.]/g, ' ').trim()
@@ -245,11 +253,19 @@ export class SupabaseRepo implements Repo {
       if (or.length) q = q.or(or.join(','))
     }
     if (f.area_id) q = q.in('area_id', [...areaSubtree(await this.listAreas(), f.area_id)])
-    if (f.category_id) q = q.eq('family_categories.category_id', f.category_id)
+    if (cats.length) q = q.in('family_categories.category_id', cats)
     if (f.status) q = q.eq('status', f.status)
     const sort = f.sort ?? 'need'
-    q = sort === 'need' ? q.order('need_score', { ascending: false })
-      : sort === 'name' ? q.order('head_name') : q.order('created_at', { ascending: false })
+    // id في الآخر: ترتيب ثابت، عشان الصفحات ماتكررش ولا تفوّت حالة.
+    // جوه object: الاستعلام نفسه thenable، فلو رجع لوحده من async كان هيتنفّذ هنا
+    return { q: (sort === 'need' ? q.order('need_score', { ascending: false })
+      : sort === 'name' ? q.order('head_name') : q.order('created_at', { ascending: false })).order('id') }
+  }
+
+  async listFamilies(f: FamilyFilter) {
+    const size = f.pageSize ?? 25
+    const page = f.page ?? 0
+    const { q } = await this.familiesQuery(FAMILY_COLS, f, true)
     const res = await q.range(page * size, page * size + size - 1)
     if (res.error) throw new Error(res.error.message)
     return { rows: (res.data as unknown as FamilyRow[]).map(toFamily), total: res.count ?? 0 }
@@ -279,10 +295,7 @@ export class SupabaseRepo implements Repo {
     return {
       ...toFamily(fr.data as unknown as FamilyRow),
       members: members.data ?? [], assessments: assessments.data ?? [],
-      documents: (documents.data ?? []).map((d) => ({
-        ...d,
-        file_name: d.file_name || d.storage_path.split('/').pop()?.replace(/^[0-9a-f-]{36}-/, '') || d.storage_path,
-      })),
+      documents: (documents.data ?? []).map((d) => ({ ...d, file_name: docName(d) })),
       history,
       open_request: req.data ? this.toRequest(req.data) : null,
     }
@@ -389,6 +402,59 @@ export class SupabaseRepo implements Repo {
         : `مش قادر أفتح الملف: ${r.error.message}`)
     }
     return r.data.signedUrl
+  }
+
+  async familyDocuments(sel: { ids: string[] } | { filter: FamilyFilter }): Promise<FamilyDocs[]> {
+    type Row = { id: string; code: string; head_name: string; family_categories: { category_id: string }[] }
+    const cols = 'id,code,head_name,family_categories(category_id)'
+    const fams: Row[] = []
+    if ('ids' in sel) {
+      const ids = [...new Set(sel.ids)]
+      for (let i = 0; i < ids.length; i += IN_CHUNK) {
+        fams.push(...check(await this.sb.from('families').select(cols).is('deleted_at', null)
+          .in('id', ids.slice(i, i + IN_CHUNK))) as unknown as Row[])
+      }
+    } else {
+      for (let from = 0; ; from += PAGE_ROWS) {
+        const { q } = await this.familiesQuery(cols, sel.filter, false)
+        const page = check(await q.range(from, from + PAGE_ROWS - 1)) as unknown as Row[]
+        fams.push(...page)
+        if (page.length < PAGE_ROWS) break
+      }
+    }
+    const docs = new Map<string, DocumentRec[]>()
+    const ids = fams.map((x) => x.id)
+    for (let i = 0; i < ids.length; i += IN_CHUNK) {
+      for (let from = 0; ; from += PAGE_ROWS) {
+        const page = check(await this.sb.from('documents')
+          .select('id,owner_id,kind,file_name,size_bytes,storage_path,is_sensitive,created_at,created_by')
+          .eq('owner_type', 'family').in('owner_id', ids.slice(i, i + IN_CHUNK)).is('deleted_at', null)
+          .order('created_at').order('id').range(from, from + PAGE_ROWS - 1)) as DocumentRec[]
+        for (const d of page) {
+          if (!docs.has(d.owner_id)) docs.set(d.owner_id, [])
+          docs.get(d.owner_id)!.push({ ...d, file_name: docName(d) })
+        }
+        if (page.length < PAGE_ROWS) break
+      }
+    }
+    // مع الفلتر بالتصنيف، الـ inner join بيرجّع التصنيفات المطابقة بس — وده اللي عايزينه للفولدر
+    return fams.map((x) => ({
+      id: x.id, code: x.code, head_name: x.head_name,
+      category_ids: x.family_categories.map((c) => c.category_id),
+      documents: docs.get(x.id) ?? [],
+    }))
+  }
+  async documentBlob(doc: DocumentRec) {
+    const r = await this.sb.storage.from('documents').download(doc.storage_path)
+    if (r.error || !r.data) {
+      const msg = r.error?.message ?? ''
+      throw new Error(/not found|does not exist|object not found/i.test(msg) || (r.error as { status?: number } | null)?.status === 400
+        ? 'الملف مش موجود في التخزين' : msg || 'التحميل فشل')
+    }
+    return r.data
+  }
+  async logDocumentsExport(e: { scope: string; families: number; files: number; failed: number }) {
+    check(await this.sb.rpc('log_documents_export', { p_scope: e.scope, p_families: e.families, p_files: e.files, p_failed: e.failed }))
   }
 
   // ---------- اللجنة ----------

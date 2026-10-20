@@ -90,8 +90,8 @@ export interface SheetSpec {
   sections?: { heading: string; columns: Column[]; rows: Record<string, unknown>[] }[]
 }
 
-/** ينشئ الملف وينزّله */
-export async function downloadWorkbook(fileName: string, sheets: SheetSpec[]) {
+/** ينشئ الملف كـ Blob — للتنزيل أو لوضعه جوه ZIP */
+export async function workbookBlob(sheets: SheetSpec[]): Promise<Blob> {
   const ExcelJS = await import('exceljs')
   const wb: Workbook = new ExcelJS.Workbook()
   wb.creator = 'أثر'
@@ -117,7 +117,12 @@ export async function downloadWorkbook(fileName: string, sheets: SheetSpec[]) {
   }
 
   const buf = await wb.xlsx.writeBuffer()
-  const url = URL.createObjectURL(new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }))
+  return new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' })
+}
+
+/** ينشئ الملف وينزّله */
+export async function downloadWorkbook(fileName: string, sheets: SheetSpec[]) {
+  const url = URL.createObjectURL(await workbookBlob(sheets))
   const a = document.createElement('a')
   a.href = url
   a.download = fileName.endsWith('.xlsx') ? fileName : `${fileName}.xlsx`

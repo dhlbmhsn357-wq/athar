@@ -4,7 +4,7 @@ import { compressImage } from '../image'
 import { addMonths, cairoDate, cairoPeriod, daysInMonth, thisMonth, today } from '../period'
 import { canEditFamily, canSeeFamily, hasRole, supervisedAreas, type FamilyAccess } from '../permissions'
 import type {
-  AppUser, ApprovalRequest, Area, DashboardStats, DocumentRec, Duplicate, Family, FamilyFilter, FamilyFull,
+  AppUser, ApprovalRequest, Area, DashboardStats, DocumentRec, Duplicate, Family, FamilyDocs, FamilyFilter, FamilyFull,
   FamilyInput, FamilyStatus, ImportResult, ImportRow, Settings, Task, VoteChoice,
   DonorInput, DonorRow, MonthReport, MonthSummary, Receipt,
   DeletableEntity, DeletedRecord,
@@ -258,6 +258,14 @@ export class DemoRepo implements Repo {
   // ---------- الحالات ----------
   async listFamilies(f: FamilyFilter) {
     await delay()
+    const rows = this.filterFamilies(f)
+    const size = f.pageSize ?? 25
+    const page = f.page ?? 0
+    return { rows: rows.slice(page * size, page * size + size), total: rows.length }
+  }
+
+  /** فلتر القايمة — نفسه للعرض وللتنزيل */
+  private filterFamilies(f: FamilyFilter) {
     let rows = this.visible(this.me())
     if (f.q) {
       const raw = toLatinDigits(f.q).trim()
@@ -271,16 +279,14 @@ export class DemoRepo implements Repo {
       const sub = new Set([f.area_id, ...this.s.areas.filter((a) => a.parent_id === f.area_id).map((a) => a.id)])
       rows = rows.filter((x) => x.area_id && sub.has(x.area_id))
     }
-    if (f.category_id) rows = rows.filter((x) => x.category_ids.includes(f.category_id!))
+    const cats = f.category_ids?.filter(Boolean) ?? []
+    if (cats.length) rows = rows.filter((x) => x.category_ids.some((c) => cats.includes(c)))
     if (f.status) rows = rows.filter((x) => x.status === f.status)
     const sort = f.sort ?? 'need'
-    rows = [...rows].sort((a, b) =>
+    return [...rows].sort((a, b) =>
       sort === 'need' ? b.need_score - a.need_score
         : sort === 'name' ? a.head_name.localeCompare(b.head_name, 'ar')
           : b.created_at.localeCompare(a.created_at))
-    const size = f.pageSize ?? 25
-    const page = f.page ?? 0
-    return { rows: rows.slice(page * size, page * size + size), total: rows.length }
   }
 
   async getFamily(id: string): Promise<FamilyFull | null> {
@@ -580,7 +586,7 @@ export class DemoRepo implements Repo {
       : undefined
     const d: DocumentRec = {
       id: `d-${uid()}`, owner_id: familyId, kind, file_name: file.name, storage_path: `demo/${file.name}`,
-      is_sensitive: sensitive, created_at: nowISO(), created_by: this.s.session, data_url: dataUrl,
+      is_sensitive: sensitive, created_at: nowISO(), created_by: this.s.session, data_url: dataUrl, size_bytes: file.size,
     }
     this.s.documents.push(d)
     this.log(familyId, 'document', `رفع مستند: ${file.name}`)
@@ -602,6 +608,31 @@ export class DemoRepo implements Repo {
   }
 
   async documentUrl(doc: DocumentRec) { return doc.data_url ?? '' }
+
+  async familyDocuments(sel: { ids: string[] } | { filter: FamilyFilter }): Promise<FamilyDocs[]> {
+    await delay()
+    const u = this.me()
+    const cats = 'filter' in sel ? sel.filter.category_ids?.filter(Boolean) ?? [] : []
+    const fams = 'ids' in sel
+      ? this.visible(u).filter((x) => sel.ids.includes(x.id))
+      : this.filterFamilies(sel.filter)
+    const sensitiveOk = hasRole(u, 'admin', 'committee', 'researcher')
+    return fams.map((x) => ({
+      id: x.id, code: x.code, head_name: x.head_name,
+      // زي الإنتاج: مع الفلتر بالتصنيف بيرجع المطابق بس
+      category_ids: cats.length ? x.category_ids.filter((c) => cats.includes(c)) : x.category_ids,
+      documents: this.s.documents
+        .filter((d) => d.owner_id === x.id && (sensitiveOk || !d.is_sensitive))
+        .sort((a, b) => a.created_at.localeCompare(b.created_at)),
+    }))
+  }
+  async documentBlob(doc: DocumentRec) {
+    // النسخة التجريبية مابتحفظش الملفات بعد إعادة التحميل — بتفضل في الذاكرة بس
+    if (!doc.data_url) throw new Error('الملف مش محفوظ في النسخة التجريبية')
+    return (await fetch(doc.data_url)).blob()
+  }
+  /** النسخة التجريبية مالهاش سجل تدقيق عام */
+  async logDocumentsExport() {}
 
   // ---------- اللجنة ----------
   private async required(urgent: boolean) {

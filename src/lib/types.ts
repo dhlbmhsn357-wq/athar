@@ -94,6 +94,15 @@ export interface DocumentRec {
   data_url?: string
 }
 
+/** حالة ومستنداتها — للتنزيل المجمّع */
+export interface FamilyDocs {
+  id: string
+  code: string
+  head_name: string
+  category_ids: string[]
+  documents: DocumentRec[]
+}
+
 export interface HistoryEntry {
   at: string
   user_id: string | null
@@ -181,7 +190,8 @@ export interface Settings {
 export interface FamilyFilter {
   q?: string
   area_id?: string
-  category_id?: string
+  /** أي تصنيف منهم (أو) */
+  category_ids?: string[]
   status?: FamilyStatus | ''
   sort?: 'need' | 'newest' | 'name'
   page?: number

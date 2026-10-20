@@ -1,4 +1,4 @@
-import { CheckCircle2, FileText, Lock, Pencil, Phone, Plus, Send, Trash2, XCircle } from 'lucide-react'
+import { CheckCircle2, Download, FileText, Lock, Pencil, Phone, Plus, Send, Trash2, XCircle } from 'lucide-react'
 import { useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import RequestCard from '../components/RequestCard'
@@ -6,6 +6,7 @@ import { DeleteButton, DeleteRecord } from '../components/DeleteRecord'
 import { FamilyAid } from './Aid'
 import TaskModal from '../components/TaskModal'
 import FilePicker from '../components/FilePicker'
+import DocsDownload from '../components/DocsDownload'
 import { Button, Check, Chip, Empty, ErrorBox, Field, Loading, Modal, NeedGauge, Panel, StatusBadge, Tabs } from '../components/ui'
 import { repo } from '../lib/db'
 import {
@@ -318,6 +319,7 @@ function DocsTab({ f, reload, canEdit }: { f: FamilyFull; reload: () => void; ca
   }, 'اترفع المستند')
   const [preview, setPreview] = useState<{ name: string; url: string } | null>(null)
   const [broken, setBroken] = useState(false)
+  const [dl, setDl] = useState(false)
   const open = (d: FamilyFull['documents'][number]) => act(async () => {
     const url = await repo.documentUrl(d)
     if (!url) throw new Error('الملف ده كبير على النسخة التجريبية فمتحفظش، جرّب صورة أصغر')
@@ -326,7 +328,8 @@ function DocsTab({ f, reload, canEdit }: { f: FamilyFull; reload: () => void; ca
   })
   return (
     <div className="grid gap-5 lg:grid-cols-3">
-      <Panel pad={false} className="lg:col-span-2" title="المستندات">
+      <Panel pad={false} className="lg:col-span-2" title="المستندات"
+        actions={f.documents.length > 0 && <Button kind="ghost" size="sm" onClick={() => setDl(true)}><Download className="h-4 w-4" /> نزّل الكل</Button>}>
         {f.documents.length === 0 ? <Empty title="مفيش مستندات">ارفع البطاقة والتقارير الطبية وأي إثبات.</Empty> : (
           <ul className="divide-y divide-line">
             {f.documents.map((d) => (
@@ -344,6 +347,9 @@ function DocsTab({ f, reload, canEdit }: { f: FamilyFull; reload: () => void; ca
           </ul>
         )}
       </Panel>
+      <DocsDownload open={dl} onClose={() => setDl(false)} flat
+        title="تنزيل مستندات الحالة" label={`مستندات ${f.code} - ${f.head_name}`} scope={`family:${f.code}`}
+        load={() => repo.familyDocuments({ ids: [f.id] })} />
       <Modal open={!!removing} onClose={() => setRemoving(null)} title="إزالة مستند" sub={removing?.file_name}
         footer={<><Button kind="danger" busy={busy} onClick={remove}>إزالة</Button><Button kind="ghost" onClick={() => setRemoving(null)}>رجوع</Button></>}>
         <div className="space-y-3 text-sm">

@@ -1,5 +1,5 @@
 import type {
-  AppUser, ApprovalRequest, Area, Assessment, Category, DashboardStats, DocumentRec, Duplicate, Family,
+  AppUser, ApprovalRequest, Area, Assessment, Category, DashboardStats, DocumentRec, Duplicate, Family, FamilyDocs,
   FamilyFilter, FamilyFull, FamilyInput, FamilyMember, ImportBatch, ImportResult, ImportRow, MemberUpdate, NewMember,
   Settings, Task, TaskStatus, Volunteer, VoteChoice,
   Donation, DonorInput, DonorRow, MonthReport, MonthSummary, PayMethod, Receipt,
@@ -70,6 +70,15 @@ export interface Repo {
   addDocument(familyId: string, kind: string, file: File, sensitive: boolean): Promise<DocumentRec>
   documentUrl(doc: DocumentRec): Promise<string>
   removeDocument(id: string, note: string): Promise<void>
+  /**
+   * الحالات ومستنداتها للتنزيل المجمّع: حالات بعينها، أو كل اللي بيطابق فلتر القايمة
+   * (من غير صفحات). كل واحد بياخد اللي مسموحله يشوفه بس — الصلاحيات من القاعدة.
+   */
+  familyDocuments(sel: { ids: string[] } | { filter: FamilyFilter }): Promise<FamilyDocs[]>
+  /** محتوى الملف نفسه — قراية بس */
+  documentBlob(doc: DocumentRec): Promise<Blob>
+  /** تسجيل التنزيل المجمّع في سجل التدقيق (الملفات فيها أرقام قومية) */
+  logDocumentsExport(e: { scope: string; families: number; files: number; failed: number }): Promise<void>
 
   // اللجنة
   submitForApproval(familyId: string, summary: string, urgent: boolean): Promise<void>

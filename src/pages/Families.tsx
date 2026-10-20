@@ -1,12 +1,14 @@
-import { ChevronLeft, ChevronRight, Plus, Search } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import clsx from 'clsx'
+import { ChevronDown, ChevronLeft, ChevronRight, Download, Plus, Search, X } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
-import { Avatar, Button, Chip, Empty, ErrorBox, Loading, NeedGauge, PageHeader, StatusBadge } from '../components/ui'
+import DocsDownload from '../components/DocsDownload'
+import { Avatar, Button, Check, Chip, Empty, ErrorBox, Loading, NeedGauge, PageHeader, StatusBadge } from '../components/ui'
 import { repo } from '../lib/db'
 import { people, STATUS_LABEL, STATUS_ORDER } from '../lib/labels'
 import { can } from '../lib/permissions'
 import { areaName, useApp } from '../lib/store'
-import type { FamilyFilter, FamilyStatus } from '../lib/types'
+import type { Category, FamilyFilter, FamilyStatus } from '../lib/types'
 import { useAsync } from '../lib/useAsync'
 
 const PAGE = 25
@@ -18,7 +20,8 @@ export default function Families() {
   const filter: FamilyFilter = {
     q: sp.get('q') ?? '',
     area_id: sp.get('area') ?? '',
-    category_id: sp.get('cat') ?? '',
+    // أكتر من تصنيف: cat=a,b
+    category_ids: (sp.get('cat') ?? '').split(',').filter(Boolean),
     status: (sp.get('status') ?? '') as FamilyStatus | '',
     sort: (sp.get('sort') as FamilyFilter['sort']) ?? 'need',
     page: Number(sp.get('page') ?? 0),
@@ -41,7 +44,31 @@ export default function Families() {
   const { data, loading, error, reload } = useAsync(() => repo.listFamilies(filter), [sp.toString()])
   const catName = (id: string) => categories.find((c) => c.id === id)?.name
   const pages = data ? Math.ceil(data.total / PAGE) : 0
-  const filtered = !!(filter.q || filter.area_id || filter.category_id || filter.status)
+  const filtered = !!(filter.q || filter.area_id || filter.category_ids?.length || filter.status)
+
+  // تحديد حالات لتنزيل مستنداتها — بيفضل محفوظ وانت بتقلّب الصفحات وتغيّر الفلتر
+  const bulk = can.bulkDocuments(user)
+  const [picked, setPicked] = useState<Map<string, string>>(new Map())
+  const toggle = (id: string, name: string, on: boolean) => setPicked((m) => {
+    const n = new Map(m)
+    if (on) n.set(id, name); else n.delete(id)
+    return n
+  })
+  const pageAll = !!data?.rows.length && data.rows.every((r) => picked.has(r.id))
+  const togglePage = (on: boolean) => setPicked((m) => {
+    const n = new Map(m)
+    for (const r of data?.rows ?? []) { if (on) n.set(r.id, r.head_name); else n.delete(r.id) }
+    return n
+  })
+  const [dl, setDl] = useState<null | 'picked' | 'filter'>(null)
+  const filterText = [
+    filter.q && `بحث «${filter.q}»`,
+    filter.category_ids?.length && filter.category_ids.map(catName).filter(Boolean).join(' أو '),
+    filter.status && STATUS_LABEL[filter.status],
+    filter.area_id && areaName(filter.area_id),
+  ].filter(Boolean).join(' · ')
+  const dlLabel = dl === 'picked' ? `مستندات الحالات المحددة (${picked.size})`
+    : filtered ? `مستندات ${filterText}` : 'مستندات كل الحالات'
 
   return (
     <div>
@@ -49,9 +76,18 @@ export default function Families() {
         tour="page-families"
         title="الحالات"
         sub={data ? `${data.total.toLocaleString('ar-EG')} حالة${filtered ? ' مطابقة للبحث' : ''}` : ' '}
-        actions={can.createFamily(user) && (
-          <Button kind="primary" onClick={() => nav('/families/new')}><Plus className="h-4 w-4" /> تسجيل حالة</Button>
-        )}
+        actions={<>
+          {bulk && !!data?.total && (
+            <Button onClick={() => setDl(picked.size ? 'picked' : 'filter')}>
+              <Download className="h-4 w-4" />
+              {picked.size ? `مستندات المحددين (${picked.size.toLocaleString('ar-EG')})`
+                : filtered ? `مستندات النتائج (${data.total.toLocaleString('ar-EG')})` : 'مستندات الكل'}
+            </Button>
+          )}
+          {can.createFamily(user) && (
+            <Button kind="primary" onClick={() => nav('/families/new')}><Plus className="h-4 w-4" /> تسجيل حالة</Button>
+          )}
+        </>}
       />
 
       <div className="mb-4 grid gap-2 md:grid-cols-[1fr_auto_auto_auto_auto]">
@@ -63,10 +99,7 @@ export default function Families() {
           <option value="">كل الحالات</option>
           {STATUS_ORDER.map((s) => <option key={s} value={s}>{STATUS_LABEL[s]}</option>)}
         </select>
-        <select className="field md:w-40" value={filter.category_id} onChange={(e) => set('cat', e.target.value)} aria-label="التصنيف">
-          <option value="">كل التصنيفات</option>
-          {categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-        </select>
+        <CategoryFilter categories={categories} value={filter.category_ids ?? []} onChange={(v) => set('cat', v.join(','))} />
         <select className="field md:w-36" value={filter.area_id} onChange={(e) => set('area', e.target.value)} aria-label="المنطقة">
           <option value="">كل المناطق</option>
           {areas.map((a) => <option key={a.id} value={a.id}>{a.parent_id ? `— ${a.name}` : a.name}</option>)}
@@ -77,6 +110,16 @@ export default function Families() {
           <option value="name">بالاسم</option>
         </select>
       </div>
+
+      {bulk && picked.size > 0 && (
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-brand/25 bg-brand-tint px-4 py-2.5 text-sm">
+          <span className="font-medium text-brand">محدد {picked.size.toLocaleString('ar-EG')} حالة</span>
+          <div className="flex gap-1">
+            <Button size="sm" kind="primary" onClick={() => setDl('picked')}><Download className="h-4 w-4" /> نزّل مستنداتهم</Button>
+            <Button size="sm" kind="ghost" onClick={() => setPicked(new Map())}><X className="h-4 w-4" /> إلغاء التحديد</Button>
+          </div>
+        </div>
+      )}
 
       {error && <ErrorBox text={error} retry={reload} />}
       {loading && !data && <Loading />}
@@ -100,6 +143,12 @@ export default function Families() {
             <table className="w-full text-sm">
               <thead className="border-b border-line bg-paper/60 text-right text-[13px] text-ink-faint">
                 <tr>
+                  {bulk && (
+                    <th className="w-10 pr-4">
+                      <input type="checkbox" className="h-4 w-4 cursor-pointer accent-brand" aria-label="تحديد كل حالات الصفحة"
+                        checked={pageAll} onChange={(e) => togglePage(e.target.checked)} />
+                    </th>
+                  )}
                   <th className="px-4 py-3 font-medium">رب/ربة الأسرة</th>
                   <th className="px-3 py-3 font-medium">التصنيف</th>
                   <th className="px-3 py-3 font-medium">المنطقة</th>
@@ -110,7 +159,13 @@ export default function Families() {
               </thead>
               <tbody className="divide-y divide-line">
                 {data.rows.map((f) => (
-                  <tr key={f.id} className="cursor-pointer transition-colors hover:bg-mist" onClick={() => nav(`/families/${f.id}`)}>
+                  <tr key={f.id} className={clsx('cursor-pointer transition-colors hover:bg-mist', picked.has(f.id) && 'bg-brand-tint/50')} onClick={() => nav(`/families/${f.id}`)}>
+                    {bulk && (
+                      <td className="pr-4" onClick={(e) => e.stopPropagation()}>
+                        <input type="checkbox" className="h-4 w-4 cursor-pointer accent-brand" aria-label={`تحديد ${f.head_name}`}
+                          checked={picked.has(f.id)} onChange={(e) => toggle(f.id, f.head_name, e.target.checked)} />
+                      </td>
+                    )}
                     <td className="px-4 py-3">
                       <div className="flex items-center gap-3">
                         <Avatar name={f.head_name} size={34} />
@@ -136,8 +191,14 @@ export default function Families() {
           {/* موبايل: قائمة */}
           <ul className="divide-y divide-line card md:hidden">
             {data.rows.map((f) => (
-              <li key={f.id}>
-                <Link to={`/families/${f.id}`} className="block px-4 py-4 active:bg-mist">
+              <li key={f.id} className={clsx('flex', picked.has(f.id) && 'bg-brand-tint/50')}>
+                {bulk && (
+                  <label className="flex shrink-0 cursor-pointer items-start pr-4 pt-[18px]">
+                    <input type="checkbox" className="h-4 w-4 accent-brand" aria-label={`تحديد ${f.head_name}`}
+                      checked={picked.has(f.id)} onChange={(e) => toggle(f.id, f.head_name, e.target.checked)} />
+                  </label>
+                )}
+                <Link to={`/families/${f.id}`} className="block min-w-0 flex-1 px-4 py-4 active:bg-mist">
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
                       <div className="truncate font-semibold">{f.head_name}</div>
@@ -154,12 +215,81 @@ export default function Families() {
             ))}
           </ul>
 
+          {bulk && (
+            <div className="mt-2 md:hidden">
+              <Check checked={pageAll} onChange={togglePage}>حدد كل حالات الصفحة</Check>
+            </div>
+          )}
+
           {pages > 1 && (
             <div className="mt-4 flex items-center justify-center gap-3 text-sm">
               <Button kind="ghost" disabled={filter.page === 0} onClick={() => set('page', String((filter.page ?? 0) - 1))}><ChevronRight className="h-4 w-4" /> السابق</Button>
               <span className="num text-ink-soft">صفحة {((filter.page ?? 0) + 1).toLocaleString('ar-EG')} من {pages.toLocaleString('ar-EG')}</span>
               <Button kind="ghost" disabled={(filter.page ?? 0) >= pages - 1} onClick={() => set('page', String((filter.page ?? 0) + 1))}>التالي <ChevronLeft className="h-4 w-4" /></Button>
             </div>
+          )}
+        </div>
+      )}
+
+      {bulk && (
+        <DocsDownload
+          open={!!dl}
+          onClose={() => setDl(null)}
+          title={dl === 'picked' ? 'تنزيل مستندات الحالات المحددة' : filtered ? 'تنزيل مستندات نتائج البحث' : 'تنزيل مستندات كل الحالات'}
+          label={dlLabel}
+          scope={dl === 'picked' ? `selected:${picked.size}` : `filter:${filterText || 'all'}`}
+          load={() => dl === 'picked'
+            ? repo.familyDocuments({ ids: [...picked.keys()] })
+            : repo.familyDocuments({ filter: { ...filter, page: undefined, pageSize: undefined } })}
+        />
+      )}
+    </div>
+  )
+}
+
+/** فلتر بأكتر من تصنيف: أرملة أو مطلقة أو … */
+function CategoryFilter({ categories, value, onChange }: { categories: Category[]; value: string[]; onChange: (v: string[]) => void }) {
+  const [open, setOpen] = useState(false)
+  const box = useRef<HTMLDivElement>(null)
+  // الرابط بيتحدّث في transition — ضغطتين ورا بعض كانت التانية بتمسح الأولى.
+  // وهي مفتوحة، الاختيار المحلي هو المرجع، وكل ضغطة بتبني على اللي قبلها.
+  const cur = useRef(value)
+  const [sel, setSel] = useState(value)
+  const pick = (next: string[]) => { cur.current = next; setSel(next); onChange(next) }
+  const toggleOpen = () => {
+    if (!open) { cur.current = value; setSel(value) }
+    setOpen(!open)
+  }
+  useEffect(() => {
+    if (!open) return
+    const out = (e: MouseEvent) => { if (!box.current?.contains(e.target as Node)) setOpen(false) }
+    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false) }
+    document.addEventListener('mousedown', out)
+    document.addEventListener('keydown', esc)
+    return () => { document.removeEventListener('mousedown', out); document.removeEventListener('keydown', esc) }
+  }, [open])
+  const names = value.map((id) => categories.find((c) => c.id === id)?.name).filter(Boolean)
+  const text = !names.length ? 'كل التصنيفات' : names.length === 1 ? names[0] : `${names.length.toLocaleString('ar-EG')} تصنيفات`
+  return (
+    <div ref={box} className="relative md:w-44">
+      <button type="button" className={clsx('field flex items-center justify-between gap-2 text-right', names.length && 'border-brand text-brand')}
+        aria-haspopup="true" aria-expanded={open} aria-label="التصنيف" onClick={toggleOpen}>
+        <span className="truncate">{text}</span>
+        <ChevronDown className="h-4 w-4 shrink-0 opacity-60" />
+      </button>
+      {open && (
+        <div className="absolute left-0 right-0 top-full z-30 mt-1 min-w-[13rem] rounded-lg border border-line bg-white p-2 shadow-lift md:left-auto">
+          <div className="max-h-72 space-y-0.5 overflow-y-auto">
+            {categories.map((c) => (
+              <div key={c.id} className="rounded px-2 py-1.5 hover:bg-mist">
+                <Check checked={sel.includes(c.id)}
+                  onChange={(on) => pick(on ? [...cur.current.filter((x) => x !== c.id), c.id] : cur.current.filter((x) => x !== c.id))}>{c.name}</Check>
+              </div>
+            ))}
+          </div>
+          {sel.length > 0 && (
+            <button type="button" className="mt-1 w-full rounded border-t border-line px-2 pt-2 text-right text-xs text-ink-soft hover:text-ink"
+              onClick={() => { pick([]); setOpen(false) }}>كل التصنيفات</button>
           )}
         </div>
       )}
