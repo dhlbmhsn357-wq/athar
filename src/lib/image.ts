@@ -3,8 +3,12 @@
  *
  * صورة من كاميرا الموبايل بتبقى ٣–٦ ميجا. مساحة التخزين في الخطة
  * المجانية ١ جيجا، يعني ~٢٠٠ صورة وتخلص. بعد الضغط الصورة بتبقى
- * ~٢٠٠ كيلو — يعني الألف صورة بتاخد ٢٠٠ ميجا بس، والبطاقة لسه
+ * ~٥٠ كيلو — يعني الألف صورة بتاخد ٥٠ ميجا بس، والبطاقة لسه
  * مقروءة تمامًا (الضلع الأطول ١٦٠٠ بكسل).
+ *
+ * صور واتساب جاية متصغّرة أصلًا (١٠٠–٣٠٠ كيلو JPEG)، وكانت بتعدّي من غير
+ * تحويل لأن الحد كان ٢٠٠ كيلو. اتقاس على صورة بطاقة حقيقية: ١٤٧ كيلو من
+ * واتساب ← ٥٣ كيلو WebP بنفس الوضوح بالعين — فالحد نزل والجودة زي ما هي.
  *
  * الملفات اللي مش صور (PDF مثلًا) بتعدّي زي ما هي.
  */
@@ -17,8 +21,10 @@ export interface CompressResult {
 
 const MAX_SIDE = 1600
 const QUALITY = 0.72
-/** تحت ده مفيش داعي للضغط أصلًا */
-const SKIP_UNDER = 200 * 1024
+/** تحت ده الصورة صغيرة أصلًا ومفيش مكسب يستاهل */
+const SKIP_UNDER = 40 * 1024
+/** الصيغة الجديدة لازم توفّر ١٠٪ على الأقل، وإلا الأصل أحسن (مفيش فقد جودة على الفاضي) */
+const MIN_SAVING = 0.9
 
 export async function compressImage(file: File): Promise<CompressResult> {
   const before = file.size
@@ -44,7 +50,7 @@ export async function compressImage(file: File): Promise<CompressResult> {
     const blob = await new Promise<Blob | null>((resolve) => {
       canvas.toBlob((b) => resolve(b), 'image/webp', QUALITY)
     })
-    if (!blob || blob.size >= before) return { file, before, after: before }
+    if (!blob || blob.size > before * MIN_SAVING) return { file, before, after: before }
 
     const name = file.name.replace(/\.[^.]+$/, '') + '.webp'
     return {
