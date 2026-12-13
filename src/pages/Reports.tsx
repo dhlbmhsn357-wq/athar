@@ -230,7 +230,9 @@ function CaseReport({ id }: { id: string }) {
       subtitle: `${org} · ${f.code}`,
       summary: [
         ['الكود', f.code], ['رب/ربة الأسرة', f.head_name],
-        ['الرقم القومي', f.national_id ?? '—'], ['التليفون', f.phones.join(' / ') || '—'],
+        ['الرقم القومي', f.national_id ?? '—'],
+        ['اسم الزوج / الزوجة', f.spouse_name ?? '—'], ['الرقم القومي للزوج / الزوجة', f.spouse_national_id ?? '—'],
+        ['التليفون', f.phones.join(' / ') || '—'],
         ['المنطقة', areaName(f.area_id)], ['العنوان', f.address ?? '—'],
         ['عدد الأفراد', f.members_count], ['الدخل الشهري', Math.round(f.monthly_income)],
         ['الدخل للفرد', Math.round(perCapita)],
@@ -246,11 +248,12 @@ function CaseReport({ id }: { id: string }) {
           heading: 'أفراد الأسرة',
           columns: [
             { header: 'الاسم', key: 'name', width: 28 }, { header: 'صلة القرابة', key: 'relation', width: 16 },
+            { header: 'الرقم القومي', key: 'nid', width: 20 },
             { header: 'تاريخ الميلاد', key: 'birth', width: 16 }, { header: 'يتيم', key: 'orphan', width: 10 },
-            { header: 'التعليم', key: 'education', width: 20 },
+            { header: 'السنة الدراسية', key: 'education', width: 24 },
           ],
           rows: f.members.map((m) => ({
-            name: m.name, relation: m.relation, birth: m.birth_date ?? '—',
+            name: m.name, relation: m.relation, nid: m.national_id ?? '—', birth: m.birth_date ?? '—',
             orphan: m.is_orphan ? 'نعم' : '—', education: m.education ?? '—',
           })),
         },
@@ -278,11 +281,12 @@ function CaseReport({ id }: { id: string }) {
             ['الكود', <bdi dir="ltr" className="num" key="c">{f.code}</bdi>],
             ['الوضع', STATUS_LABEL[f.status]],
             ['الرقم القومي', f.national_id ? <bdi dir="ltr" className="num" key="n">{f.national_id}</bdi> : '—'],
+            ['اسم الزوج / الزوجة', f.spouse_name || '—'],
+            ['الرقم القومي للزوج / الزوجة', f.spouse_national_id ? <bdi dir="ltr" className="num" key="sn">{f.spouse_national_id}</bdi> : '—'],
             ['التليفون', f.phones.length ? <bdi dir="ltr" className="num" key="p">{f.phones.join(' / ')}</bdi> : '—'],
             ['المنطقة', areaName(f.area_id)],
             ['العنوان', f.address || '—'],
             ['علامة مميزة', f.landmark || '—'],
-            ['تاريخ التسجيل', date(f.created_at)],
           ]} />
         </Section>
 
@@ -304,10 +308,10 @@ function CaseReport({ id }: { id: string }) {
         </Section>
 
         <Section title={`أفراد الأسرة (${f.members.length.toLocaleString('ar-EG')})`}>
-          <Table head={['الاسم', 'صلة القرابة', 'تاريخ الميلاد', 'ملاحظات']} align={['r', 'r', 'l', 'r']}
+          <Table head={['الاسم', 'صلة القرابة', 'الرقم القومي', 'تاريخ الميلاد', 'السنة الدراسية', 'ملاحظات']} align={['r', 'r', 'l', 'l', 'r', 'r']}
             rows={f.members.map((m) => [
-              m.name, m.relation, m.birth_date ? date(m.birth_date) : '—',
-              [m.is_orphan ? 'يتيم' : '', m.education ?? ''].filter(Boolean).join(' · ') || '—',
+              m.name, m.relation, m.national_id ?? '—',
+              m.birth_date ? date(m.birth_date) : '—', m.education || '—', m.is_orphan ? 'يتيم' : '—',
             ])} />
         </Section>
 
@@ -320,21 +324,14 @@ function CaseReport({ id }: { id: string }) {
 
         {f.documents.length > 0 && (
           <Section title="المستندات المرفقة">
-            <Table head={['المستند', 'أرفقه', 'التاريخ']} align={['r', 'r', 'l']}
-              rows={f.documents.map((d) => [d.file_name, userName(d.created_by), date(d.created_at)])} />
+            <Table head={['المستند']} align={['r']}
+              rows={f.documents.map((d) => [d.file_name])} />
           </Section>
         )}
 
         {f.notes && (
           <Section title="ملاحظات">
             <p className="whitespace-pre-line text-sm leading-relaxed">{f.notes}</p>
-          </Section>
-        )}
-
-        {f.history.length > 0 && (
-          <Section title="سجل الحالة">
-            <Table head={['الإجراء', 'بواسطة', 'التاريخ']} align={['r', 'r', 'l']}
-              rows={f.history.slice(0, 12).map((h) => [h.detail, h.user_id ? userName(h.user_id) : 'النظام', date(h.at)])} />
           </Section>
         )}
       </Sheet>

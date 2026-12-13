@@ -13,7 +13,7 @@ import type { Duplicate, FamilyInput, Housing } from '../lib/types'
 import { useAction } from '../lib/useAsync'
 
 type MemberDraft = FamilyInput['members'][number]
-const emptyMember = (): MemberDraft => ({ name: '', relation: 'ابن', birth_date: null, is_orphan: false, health_note: null, education: null })
+const emptyMember = (): MemberDraft => ({ name: '', relation: 'ابن', birth_date: null, national_id: null, is_orphan: false, health_note: null, education: null })
 
 
 export default function FamilyForm() {
@@ -31,7 +31,7 @@ export default function FamilyForm() {
   const [loadErr, setLoadErr] = useState('')
   const [dups, setDups] = useState<Duplicate[]>([])
   const [f, setF] = useState<FamilyInput>({
-    head_name: '', national_id: '', phones: [''], address: '', landmark: '', area_id: null,
+    head_name: '', national_id: '', spouse_name: '', spouse_national_id: '', phones: [''], address: '', landmark: '', area_id: null,
     members_count: 1, monthly_income: 0, income_source: '', housing: null, rent: 0, has_provider: false,
     notes: '', category_ids: [], members: [{ ...emptyMember(), relation: 'الأم' }],
   })
@@ -42,12 +42,12 @@ export default function FamilyForm() {
     repo.getFamily(id).then((x) => {
       if (!x) { setLoadErr('الحالة مش موجودة أو مش من صلاحيتك'); return }
       setF({
-        id: x.id, head_name: x.head_name, national_id: x.national_id, phones: x.phones.length ? x.phones : [''],
+        id: x.id, head_name: x.head_name, national_id: x.national_id, spouse_name: x.spouse_name, spouse_national_id: x.spouse_national_id, phones: x.phones.length ? x.phones : [''],
         address: x.address, landmark: x.landmark, area_id: x.area_id, members_count: x.members_count,
         monthly_income: x.monthly_income, income_source: x.income_source, housing: x.housing, rent: x.rent,
         has_provider: x.has_provider, notes: x.notes, category_ids: x.category_ids,
         // الأفراد بيتعدلوا من صفحة الحالة؛ هنا بنحتاجهم بس لحساب عدد الأيتام
-        members: x.members.map((m) => ({ name: m.name, relation: m.relation, birth_date: m.birth_date, is_orphan: m.is_orphan, health_note: m.health_note, education: m.education })),
+        members: x.members.map((m) => ({ name: m.name, relation: m.relation, birth_date: m.birth_date, national_id: m.national_id, is_orphan: m.is_orphan, health_note: m.health_note, education: m.education })),
       })
       setLoaded(true)
     }).catch((e) => setLoadErr(e.message))
@@ -77,7 +77,10 @@ export default function FamilyForm() {
   const stepKey = editing ? (['basic', 'money'] as const)[step] : (['basic', 'members', 'money'] as const)[step]
   const nidDup = dups.find((d) => d.match === 'national_id')
   const nidBad = !!nid && !/^\d{14}$/.test(nid)
-  const canNext = stepKey === 'basic' ? f.head_name.trim().length > 2 && !nidDup && !nidBad && !badPhone : true
+  const spouseNid = f.spouse_national_id?.trim() || null
+  const spouseNidBad = !!spouseNid && !/^\d{14}$/.test(spouseNid)
+  const badMemberNid = f.members.find((m) => !!m.national_id && !/^\d{14}$/.test(m.national_id))
+  const canNext = stepKey === 'basic' ? f.head_name.trim().length > 2 && !nidDup && !nidBad && !spouseNidBad && !badPhone : stepKey === 'members' ? !badMemberNid : true
   const last = step === steps.length - 1
 
   // تصنيف من عند الجمعية: بيتسجّل وبيتحدد على الحالة على طول
@@ -90,11 +93,15 @@ export default function FamilyForm() {
 
   const submit = () => act(async () => {
     if (nidBad) throw new Error('الرقم القومي لازم يكون ١٤ رقم — صلّحه أو سيبه فاضي')
+    if (spouseNidBad) throw new Error('الرقم القومي للزوج لازم يكون ١٤ رقم — صلّحه أو سيبه فاضي')
+    if (badMemberNid) throw new Error(`الرقم القومي لـ ${badMemberNid.name || 'أحد الأفراد'} لازم يكون ١٤ رقم`)
     if (badPhone) throw new Error(`الرقم "${badPhone}" ناقص — اكتبه كامل أو امسحه`)
     const clean: FamilyInput = {
       ...f,
       head_name: f.head_name.trim(),
       national_id: nid,
+      spouse_name: f.spouse_name?.trim() || null,
+      spouse_national_id: spouseNid,
       phones,
       members: f.members.filter((m) => m.name.trim()),
       members_count: editing ? f.members_count : Math.max(1, f.members.filter((m) => m.name.trim()).length),
@@ -144,6 +151,12 @@ export default function FamilyForm() {
             <Field label="الرقم القومي" hint={nidBad ? <span className="text-bad">الرقم القومي ١٤ رقم</span> : '١٤ رقم — بيمنع تسجيل نفس الأسرة مرتين'}>
               <input className="field num" inputMode="numeric" dir="ltr" maxLength={14} value={f.national_id ?? ''} onChange={(e) => up({ national_id: toLatinDigits(e.target.value).replace(/\D/g, '') })} />
             </Field>
+            <Field label="اسم الزوج / الزوجة" hint="اختياري">
+              <input className="field" value={f.spouse_name ?? ''} onChange={(e) => up({ spouse_name: e.target.value })} />
+            </Field>
+            <Field label="الرقم القومي للزوج / الزوجة" hint={spouseNidBad ? <span className="text-bad">الرقم القومي ١٤ رقم</span> : '١٤ رقم — اختياري'}>
+              <input className="field num" inputMode="numeric" dir="ltr" maxLength={14} value={f.spouse_national_id ?? ''} onChange={(e) => up({ spouse_national_id: toLatinDigits(e.target.value).replace(/\D/g, '') })} />
+            </Field>
             <Field label="المنطقة">
               <select className="field" value={f.area_id ?? ''} onChange={(e) => up({ area_id: e.target.value || null })}>
                 <option value="">اختار المنطقة</option>
@@ -190,7 +203,10 @@ export default function FamilyForm() {
                   <Field label="الحالة الصحية" hint="بيانات حساسة — تظهر للمدير واللجنة والباحث بس" className="md:col-span-2">
                     <input className="field" value={m.health_note ?? ''} onChange={(e) => up({ members: f.members.map((x, k) => (k === i ? { ...x, health_note: e.target.value || null } : x)) })} />
                   </Field>
-                  <Field label="التعليم"><input className="field" value={m.education ?? ''} onChange={(e) => up({ members: f.members.map((x, k) => (k === i ? { ...x, education: e.target.value || null } : x)) })} /></Field>
+                  <Field label="الرقم القومي" hint={m.national_id && !/^\d{14}$/.test(m.national_id) ? <span className="text-bad">١٤ رقم</span> : undefined}>
+                    <input className="field num" inputMode="numeric" dir="ltr" maxLength={14} value={m.national_id ?? ''} onChange={(e) => up({ members: f.members.map((x, k) => (k === i ? { ...x, national_id: toLatinDigits(e.target.value).replace(/\D/g, '') || null } : x)) })} />
+                  </Field>
+                  <Field label="السنة الدراسية"><input className="field" placeholder="مثلًا: الصف الرابع الابتدائي" value={m.education ?? ''} onChange={(e) => up({ members: f.members.map((x, k) => (k === i ? { ...x, education: e.target.value || null } : x)) })} /></Field>
                 </div>
                 <div className="mt-2 flex items-center justify-between">
                   <Check checked={m.is_orphan} onChange={(v) => up({ members: f.members.map((x, k) => (k === i ? { ...x, is_orphan: v } : x)) })}>يتيم</Check>
@@ -275,7 +291,7 @@ export default function FamilyForm() {
       <div className="mt-5 flex justify-between gap-2">
         <Button kind="ghost" onClick={() => (step === 0 ? nav(-1) : setStep(step - 1))}>{step === 0 ? 'إلغاء' : 'رجوع'}</Button>
         {last
-          ? <Button kind="primary" busy={busy} disabled={!canNext || !!nidDup || nidBad || !!badPhone || f.head_name.trim().length < 3} onClick={submit}>{editing ? 'حفظ التعديلات' : 'تسجيل الحالة'}</Button>
+          ? <Button kind="primary" busy={busy} disabled={!canNext || !!nidDup || nidBad || spouseNidBad || !!badMemberNid || !!badPhone || f.head_name.trim().length < 3} onClick={submit}>{editing ? 'حفظ التعديلات' : 'تسجيل الحالة'}</Button>
           : <Button kind="primary" disabled={!canNext} onClick={() => setStep(step + 1)}>التالي</Button>}
       </div>
     </div>
