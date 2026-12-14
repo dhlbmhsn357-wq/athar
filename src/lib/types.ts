@@ -31,6 +31,9 @@ export interface Family {
   code: string
   head_name: string
   national_id: string | null
+  /** اسم الزوج/الزوجة ورقمه القومي */
+  spouse_name: string | null
+  spouse_national_id: string | null
   phones: string[]
   address: string | null
   landmark: string | null
@@ -58,8 +61,10 @@ export interface FamilyMember {
   name: string
   relation: string
   birth_date: string | null
+  national_id: string | null
   is_orphan: boolean
   health_note: string | null
+  /** السنة الدراسية */
   education: string | null
 }
 
@@ -193,6 +198,8 @@ export interface FamilyFilter {
   /** أي تصنيف منهم (أو) */
   category_ids?: string[]
   status?: FamilyStatus | ''
+  /** أسر فيها ولد أو بنت على الأقل (حسب صلة القرابة ابن/ابنة) */
+  children?: 'boys' | 'girls' | ''
   sort?: 'need' | 'newest' | 'name'
   page?: number
   pageSize?: number

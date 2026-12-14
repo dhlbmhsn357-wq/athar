@@ -15,10 +15,11 @@ import type {
 import { normalizeUsername, passwordError, usernameError, usernameToEmail } from '../accounts'
 import type { Repo } from './repo'
 
-const FAMILY_COLS = 'id,code,head_name,national_id,phones,address,landmark,area_id,members_count,monthly_income,income_source,housing,rent,has_provider,need_score,status,status_note,next_review_at,notes,created_at,created_by,family_categories(category_id)'
+const FAMILY_COLS = 'id,code,head_name,national_id,spouse_name,spouse_national_id,phones,address,landmark,area_id,members_count,monthly_income,income_source,housing,rent,has_provider,need_score,status,status_note,next_review_at,notes,created_at,created_by,family_categories(category_id)'
 
-type FamilyRow = Omit<Family, 'category_ids'> & { family_categories: { category_id: string }[] }
-const toFamily = ({ family_categories, ...f }: FamilyRow): Family =>
+type FamilyRow = Omit<Family, 'category_ids'> & { family_categories: { category_id: string }[]; family_members?: unknown }
+// family_members بيرجع بس لما فلتر ولاد/بنات شغال (inner join) — مش جزء من الحالة
+const toFamily = ({ family_categories, family_members: _fm, ...f }: FamilyRow): Family =>
   ({ ...f, monthly_income: Number(f.monthly_income), rent: Number(f.rent), category_ids: family_categories.map((c) => c.category_id) })
 
 /** اسم الملف الأصلي — والقديم اللي مالوش اسم بيتاخد من مفتاح التخزين */
@@ -240,6 +241,8 @@ export class SupabaseRepo implements Repo {
   private async familiesQuery(cols: string, f: FamilyFilter, count: boolean) {
     const cats = f.category_ids?.filter(Boolean) ?? []
     if (cats.length) cols = cols.replace('family_categories(', 'family_categories!inner(')
+    const kids = f.children === 'boys' ? 'ابن' : f.children === 'girls' ? 'ابنة' : ''
+    if (kids) cols += ',family_members!inner(relation)'
     let q = this.sb.from('families').select(cols, count ? { count: 'exact' } : undefined).is('deleted_at', null)
     if (f.q) {
       // PostgREST بيفسّر الرموز دي جوه or(...) — بنشيلها عشان البحث ما يكسرش
@@ -247,14 +250,16 @@ export class SupabaseRepo implements Repo {
       const name = arNorm(raw)          // «احمد» تلاقي «أحمد»
       const digits = raw.replace(/\D/g, '')
       const or: string[] = []
-      if (name) or.push(`search_name.ilike.%${name}%`, `code.ilike.%${raw}%`)
+      // اسم رب الأسرة، الزوج، أو أي فرد (search_name و search_kids بيتحدّثوا من القاعدة)
+      if (name) or.push(`search_name.ilike.%${name}%`, `search_kids.ilike.%${name}%`, `code.ilike.%${raw}%`)
       // جزء من الرقم كفاية: آخر أرقام التليفون أو نص الرقم القومي
-      if (digits.length >= 3) or.push(`national_id.ilike.%${digits}%`, `search_phones.ilike.%${digits}%`)
+      if (digits.length >= 3) or.push(`national_id.ilike.%${digits}%`, `spouse_national_id.ilike.%${digits}%`, `search_kids.ilike.%${digits}%`, `search_phones.ilike.%${digits}%`)
       if (or.length) q = q.or(or.join(','))
     }
     if (f.area_id) q = q.in('area_id', [...areaSubtree(await this.listAreas(), f.area_id)])
     if (cats.length) q = q.in('family_categories.category_id', cats)
     if (f.status) q = q.eq('status', f.status)
+    if (kids) q = q.eq('family_members.relation', kids).is('family_members.deleted_at', null)
     const sort = f.sort ?? 'need'
     // id في الآخر: ترتيب ثابت، عشان الصفحات ماتكررش ولا تفوّت حالة.
     // جوه object: الاستعلام نفسه thenable، فلو رجع لوحده من async كان هيتنفّذ هنا

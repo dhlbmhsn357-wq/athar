@@ -272,8 +272,15 @@ export class DemoRepo implements Repo {
       const name = arNorm(raw)
       const digits = raw.replace(/\D/g, '')
       rows = rows.filter((x) =>
-        (!!name && (arNorm(x.head_name).includes(name) || x.code.toLowerCase().includes(name)))
-        || (digits.length >= 3 && ((x.national_id ?? '').includes(digits) || x.phones.some((p) => p.includes(digits)))))
+        (!!name && (arNorm(`${x.head_name} ${x.spouse_name ?? ''}`).includes(name) || x.code.toLowerCase().includes(name)
+          || this.s.members.some((k) => k.family_id === x.id && arNorm(k.name).includes(name))))
+        || (digits.length >= 3 && ((x.national_id ?? '').includes(digits) || (x.spouse_national_id ?? '').includes(digits)
+          || this.s.members.some((k) => k.family_id === x.id && (k.national_id ?? '').includes(digits))
+          || x.phones.some((p) => p.includes(digits)))))
+    }
+    if (f.children) {
+      const rel = f.children === 'boys' ? 'ابن' : 'ابنة'
+      rows = rows.filter((x) => this.s.members.some((k) => k.family_id === x.id && k.relation === rel))
     }
     if (f.area_id) {
       const sub = new Set([f.area_id, ...this.s.areas.filter((a) => a.parent_id === f.area_id).map((a) => a.id)])
@@ -793,7 +800,8 @@ export class DemoRepo implements Repo {
       this.s.seq++
       const f: Family = {
         id: `f-${uid()}`, code: `F-${String(this.s.seq).padStart(5, '0')}`, head_name: row.head_name,
-        national_id: row.national_id, phones: row.phones, address: row.address, landmark: null,
+        national_id: row.national_id, spouse_name: null, spouse_national_id: null,
+        phones: row.phones, address: row.address, landmark: null,
         area_id: area?.id ?? null, members_count: Math.max(1, row.members_count), monthly_income: row.monthly_income,
         income_source: null, housing: null, rent: 0, has_provider: false, need_score: 0, status: 'new',
         status_note: null, next_review_at: null, notes: row.notes, category_ids: catIds, created_at: nowISO(), created_by: u.id,

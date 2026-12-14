@@ -9,6 +9,7 @@ import FilePicker from '../components/FilePicker'
 import DocsDownload from '../components/DocsDownload'
 import { Button, Check, Chip, Empty, ErrorBox, Field, Loading, Modal, NeedGauge, Panel, StatusBadge, Tabs } from '../components/ui'
 import { repo } from '../lib/db'
+import { toLatinDigits } from '../lib/arabic'
 import {
   date, dateTime, DOC_KINDS, HOUSING_LABEL, money, people, PRIORITY_LABEL, RELATIONS, SENSITIVE_DOC_KINDS,
   TASK_STATUS_LABEL, todayISO,
@@ -118,6 +119,8 @@ function InfoTab({ f }: { f: FamilyFull }) {
   const categories = useApp((s) => s.categories)
   const rows: [string, React.ReactNode][] = [
     ['الرقم القومي', f.national_id ? <span key="nid" className="num" dir="ltr">{f.national_id}</span> : '—'],
+    ['اسم الزوج / الزوجة', f.spouse_name || '—'],
+    ['الرقم القومي للزوج / الزوجة', f.spouse_national_id ? <span key="snid" className="num" dir="ltr">{f.spouse_national_id}</span> : '—'],
     ['التليفون', f.phones.length ? <span key="phones" className="flex flex-wrap gap-3">{f.phones.map((p) => <a key={p} href={`tel:${p}`} className="num inline-flex items-center gap-1 text-brand" dir="ltr"><Phone className="h-3.5 w-3.5" />{p}</a>)}</span> : '—'],
     ['العنوان', f.address || '—'],
     ['علامة مميزة', f.landmark || '—'],
@@ -161,8 +164,9 @@ function MembersTab({ f, canEdit, reload }: { f: FamilyFull; canEdit: boolean; r
 
   const save = () => act(async () => {
     if (!edit?.name?.trim()) throw new Error('اكتب الاسم')
+    if (edit.national_id && !/^\d{14}$/.test(edit.national_id)) throw new Error('الرقم القومي لازم يكون ١٤ رقم — صلّحه أو سيبه فاضي')
     await repo.saveMember({
-      id: edit.id, family_id: f.id, name: edit.name.trim(), relation: edit.relation ?? 'ابن', birth_date: edit.birth_date ?? null,
+      id: edit.id, family_id: f.id, name: edit.name.trim(), relation: edit.relation ?? 'ابن', birth_date: edit.birth_date ?? null, national_id: edit.national_id ?? null,
       is_orphan: !!edit.is_orphan, health_note: edit.health_note ?? null, education: edit.education ?? null,
     })
     setEdit(null); reload()
@@ -182,6 +186,7 @@ function MembersTab({ f, canEdit, reload }: { f: FamilyFull; canEdit: boolean; r
                 <div className="mt-0.5 text-sm text-ink-soft">
                   {age(m.birth_date) !== null && <span className="num">{age(m.birth_date)!.toLocaleString('ar-EG')} سنة</span>}
                   {m.education && <> · {m.education}</>}
+                  {m.national_id && <> · <span className="num" dir="ltr">{m.national_id}</span></>}
                 </div>
                 {m.health_note && sensitive && <div className="mt-1 inline-flex items-center gap-1 text-sm text-bad"><Lock className="h-3.5 w-3.5" />{m.health_note}</div>}
               </div>
@@ -206,8 +211,11 @@ function MembersTab({ f, canEdit, reload }: { f: FamilyFull; canEdit: boolean; r
             <Field label="الاسم" className="md:col-span-2"><input className="field" value={edit.name ?? ''} onChange={(e) => setEdit({ ...edit, name: e.target.value })} /></Field>
             <Field label="صلة القرابة"><select className="field" value={edit.relation} onChange={(e) => setEdit({ ...edit, relation: e.target.value })}>{RELATIONS.map((r) => <option key={r}>{r}</option>)}</select></Field>
             <Field label="تاريخ الميلاد"><input type="date" className="field" value={edit.birth_date ?? ''} onChange={(e) => setEdit({ ...edit, birth_date: e.target.value || null })} /></Field>
+            <Field label="الرقم القومي" hint={edit.national_id && !/^\d{14}$/.test(edit.national_id) ? <span className="text-bad">١٤ رقم</span> : undefined} className="md:col-span-2">
+              <input className="field num" inputMode="numeric" dir="ltr" maxLength={14} value={edit.national_id ?? ''} onChange={(e) => setEdit({ ...edit, national_id: toLatinDigits(e.target.value).replace(/\D/g, '') || null })} />
+            </Field>
             <Field label="الحالة الصحية" hint="حساسة" className="md:col-span-2"><input className="field" value={edit.health_note ?? ''} onChange={(e) => setEdit({ ...edit, health_note: e.target.value || null })} /></Field>
-            <Field label="التعليم" className="md:col-span-2"><input className="field" value={edit.education ?? ''} onChange={(e) => setEdit({ ...edit, education: e.target.value || null })} /></Field>
+            <Field label="السنة الدراسية" className="md:col-span-2"><input className="field" placeholder="مثلًا: الصف الرابع الابتدائي" value={edit.education ?? ''} onChange={(e) => setEdit({ ...edit, education: e.target.value || null })} /></Field>
             <Check checked={!!edit.is_orphan} onChange={(v) => setEdit({ ...edit, is_orphan: v })}>يتيم</Check>
           </div>
         )}
