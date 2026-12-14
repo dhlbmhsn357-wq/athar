@@ -25,9 +25,10 @@ const refuse = async (db, m, sql) => { try { await db.query(sql); ok(false, `${m
 // ---------- 1) ترقية قاعدة فيها بيانات (زي الإنتاج) ----------
 console.log('\n— الترقية على قاعدة فيها بيانات')
 const up = await fresh()
-const files = fs.readdirSync(`${root}/supabase/migrations`).filter((f) => f.endsWith('.sql')).sort()
-const last = files.pop()
-ok(last.startsWith('0027'), 'the new migration is the last one')
+const all = fs.readdirSync(`${root}/supabase/migrations`).filter((f) => f.endsWith('.sql')).sort()
+const last = all.find((f) => f.startsWith('0027'))
+const files = all.filter((f) => f < last)
+ok(!!last, 'migration 0027 exists')
 for (const f of files) await up.exec(fs.readFileSync(`${root}/supabase/migrations/${f}`, 'utf8'))
 await up.exec(`insert into families (head_name) values ('أرملة قديمة'), ('أسرة من غير أفراد');
   insert into family_members (family_id, name, relation, is_orphan)

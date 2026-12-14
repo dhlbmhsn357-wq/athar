@@ -15,7 +15,7 @@ import type {
 import { normalizeUsername, passwordError, usernameError, usernameToEmail } from '../accounts'
 import type { Repo } from './repo'
 
-const FAMILY_COLS = 'id,code,head_name,national_id,spouse_name,spouse_national_id,phones,address,landmark,area_id,members_count,monthly_income,income_source,housing,rent,has_provider,need_score,status,status_note,next_review_at,notes,created_at,created_by,family_categories(category_id)'
+const FAMILY_COLS = 'id,code,head_name,national_id,spouse_name,spouse_national_id,spouse_status,phones,address,landmark,area_id,members_count,monthly_income,income_source,housing,rent,has_provider,need_score,status,status_note,next_review_at,notes,created_at,created_by,family_categories(category_id)'
 
 type FamilyRow = Omit<Family, 'category_ids'> & { family_categories: { category_id: string }[]; family_members?: unknown }
 // family_members بيرجع بس لما فلتر ولاد/بنات شغال (inner join) — مش جزء من الحالة

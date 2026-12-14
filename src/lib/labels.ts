@@ -80,6 +80,14 @@ export const DAYS = ['السبت', 'الأحد', 'الاثنين', 'الثلاث
 
 export const RELATIONS = ['الأم', 'الأب', 'ابن', 'ابنة', 'الزوج', 'الزوجة', 'جد', 'جدة', 'أخ', 'أخت', 'آخر']
 
+export const SPOUSE_STATUS: Record<string, string> = { present: 'موجود', deceased: 'متوفى', divorced: 'مطلق', absent: 'غائب' }
+export const GENDERS: Record<string, string> = { male: 'ذكر', female: 'أنثى' }
+const MALE_REL = ['ابن', 'أخ', 'الزوج', 'الأب', 'جد']
+const FEMALE_REL = ['ابنة', 'أخت', 'الزوجة', 'الأم', 'جدة']
+/** النوع المتوقع من صلة القرابة (لو الصلة محايدة: null) */
+export const genderFromRelation = (rel: string): 'male' | 'female' | null =>
+  MALE_REL.includes(rel) ? 'male' : FEMALE_REL.includes(rel) ? 'female' : null
+
 const nf = new Intl.NumberFormat('ar-EG')
 export const num = (n: number) => nf.format(n)
 export const money = (n: number) => `${nf.format(Math.round(n))} ج.م`

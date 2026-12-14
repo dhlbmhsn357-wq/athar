@@ -11,8 +11,8 @@ import { Button, Check, Chip, Empty, ErrorBox, Field, Loading, Modal, NeedGauge,
 import { repo } from '../lib/db'
 import { toLatinDigits } from '../lib/arabic'
 import {
-  date, dateTime, DOC_KINDS, HOUSING_LABEL, money, people, PRIORITY_LABEL, RELATIONS, SENSITIVE_DOC_KINDS,
-  TASK_STATUS_LABEL, todayISO,
+  date, dateTime, DOC_KINDS, GENDERS, genderFromRelation, HOUSING_LABEL, money, people, PRIORITY_LABEL, RELATIONS, SENSITIVE_DOC_KINDS,
+  SPOUSE_STATUS, TASK_STATUS_LABEL, todayISO,
 } from '../lib/labels'
 import { can, hasRole, supervisedAreas } from '../lib/permissions'
 import { areaName, useApp, userName } from '../lib/store'
@@ -120,6 +120,7 @@ function InfoTab({ f }: { f: FamilyFull }) {
   const rows: [string, React.ReactNode][] = [
     ['الرقم القومي', f.national_id ? <span key="nid" className="num" dir="ltr">{f.national_id}</span> : '—'],
     ['اسم الزوج / الزوجة', f.spouse_name || '—'],
+    ['حالة الزوج / الزوجة', f.spouse_status ? SPOUSE_STATUS[f.spouse_status] : '—'],
     ['الرقم القومي للزوج / الزوجة', f.spouse_national_id ? <span key="snid" className="num" dir="ltr">{f.spouse_national_id}</span> : '—'],
     ['التليفون', f.phones.length ? <span key="phones" className="flex flex-wrap gap-3">{f.phones.map((p) => <a key={p} href={`tel:${p}`} className="num inline-flex items-center gap-1 text-brand" dir="ltr"><Phone className="h-3.5 w-3.5" />{p}</a>)}</span> : '—'],
     ['العنوان', f.address || '—'],
@@ -167,7 +168,7 @@ function MembersTab({ f, canEdit, reload }: { f: FamilyFull; canEdit: boolean; r
     if (edit.national_id && !/^\d{14}$/.test(edit.national_id)) throw new Error('الرقم القومي لازم يكون ١٤ رقم — صلّحه أو سيبه فاضي')
     await repo.saveMember({
       id: edit.id, family_id: f.id, name: edit.name.trim(), relation: edit.relation ?? 'ابن', birth_date: edit.birth_date ?? null, national_id: edit.national_id ?? null,
-      is_orphan: !!edit.is_orphan, health_note: edit.health_note ?? null, education: edit.education ?? null,
+      gender: edit.gender ?? null, birth_order: edit.birth_order ?? null, is_orphan: !!edit.is_orphan, health_note: edit.health_note ?? null, education: edit.education ?? null,
     })
     setEdit(null); reload()
   }, 'اتحفظ')
@@ -176,13 +177,13 @@ function MembersTab({ f, canEdit, reload }: { f: FamilyFull; canEdit: boolean; r
 
   return (
     <Panel pad={false} title={f.members.length ? people(f.members.length) : 'الأفراد'}
-      actions={canEdit && <Button kind="ghost" onClick={() => setEdit({ relation: 'ابن', is_orphan: false })}><Plus className="h-4 w-4" /> إضافة فرد</Button>}>
+      actions={canEdit && <Button kind="ghost" onClick={() => setEdit({ relation: 'ابن', gender: 'male', is_orphan: false })}><Plus className="h-4 w-4" /> إضافة فرد</Button>}>
       {f.members.length === 0 ? <Empty title="مفيش أفراد متسجلين" /> : (
         <ul className="divide-y divide-line">
           {f.members.map((m) => (
             <li key={m.id} className="flex flex-wrap items-start justify-between gap-2 px-4 py-3">
               <div>
-                <div className="font-semibold">{m.name} <span className="text-sm font-normal text-ink-soft">— {m.relation}</span> {m.is_orphan && <Chip tone="gold">يتيم</Chip>}</div>
+                <div className="font-semibold">{m.birth_order && <span className="num me-1 text-sm font-normal text-ink-soft">#{m.birth_order.toLocaleString('ar-EG')}</span>}{m.name} <span className="text-sm font-normal text-ink-soft">— {m.relation}{m.gender ? ` (${GENDERS[m.gender]})` : ''}</span> {m.is_orphan && <Chip tone="gold">يتيم</Chip>}</div>
                 <div className="mt-0.5 text-sm text-ink-soft">
                   {age(m.birth_date) !== null && <span className="num">{age(m.birth_date)!.toLocaleString('ar-EG')} سنة</span>}
                   {m.education && <> · {m.education}</>}
@@ -209,8 +210,10 @@ function MembersTab({ f, canEdit, reload }: { f: FamilyFull; canEdit: boolean; r
         {edit && (
           <div className="grid gap-4 md:grid-cols-2">
             <Field label="الاسم" className="md:col-span-2"><input className="field" value={edit.name ?? ''} onChange={(e) => setEdit({ ...edit, name: e.target.value })} /></Field>
-            <Field label="صلة القرابة"><select className="field" value={edit.relation} onChange={(e) => setEdit({ ...edit, relation: e.target.value })}>{RELATIONS.map((r) => <option key={r}>{r}</option>)}</select></Field>
+            <Field label="صلة القرابة"><select className="field" value={edit.relation} onChange={(e) => setEdit({ ...edit, relation: e.target.value, gender: genderFromRelation(e.target.value) ?? edit.gender ?? null })}>{RELATIONS.map((r) => <option key={r}>{r}</option>)}</select></Field>
             <Field label="تاريخ الميلاد"><input type="date" className="field" value={edit.birth_date ?? ''} onChange={(e) => setEdit({ ...edit, birth_date: e.target.value || null })} /></Field>
+            <Field label="النوع"><select className="field" value={edit.gender ?? ''} onChange={(e) => setEdit({ ...edit, gender: (e.target.value || null) as FamilyMember['gender'] })}><option value="">غير محدد</option>{Object.entries(GENDERS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></Field>
+            <Field label="ترتيب الميلاد" hint="١ = المولود الأول"><input className="field num" type="number" min={1} max={30} inputMode="numeric" value={edit.birth_order ?? ''} onChange={(e) => setEdit({ ...edit, birth_order: e.target.value ? Math.min(30, Math.max(1, Math.floor(Number(e.target.value)))) : null })} /></Field>
             <Field label="الرقم القومي" hint={edit.national_id && !/^\d{14}$/.test(edit.national_id) ? <span className="text-bad">١٤ رقم</span> : undefined} className="md:col-span-2">
               <input className="field num" inputMode="numeric" dir="ltr" maxLength={14} value={edit.national_id ?? ''} onChange={(e) => setEdit({ ...edit, national_id: toLatinDigits(e.target.value).replace(/\D/g, '') || null })} />
             </Field>
