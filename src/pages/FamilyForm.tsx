@@ -5,7 +5,7 @@ import { Link, useNavigate, useParams } from 'react-router-dom'
 import { Button, Check, ErrorBox, Field, Loading, NeedGauge, PageHeader, Panel } from '../components/ui'
 import { repo } from '../lib/db'
 import { toLatinDigits } from '../lib/arabic'
-import { HOUSING_LABEL, RELATIONS } from '../lib/labels'
+import { GENDERS, genderFromRelation, HOUSING_LABEL, RELATIONS, SPOUSE_STATUS } from '../lib/labels'
 import { needScore } from '../lib/needScore'
 import { useApp } from '../lib/store'
 import { hasRole } from '../lib/permissions'
@@ -13,7 +13,7 @@ import type { Duplicate, FamilyInput, Housing } from '../lib/types'
 import { useAction } from '../lib/useAsync'
 
 type MemberDraft = FamilyInput['members'][number]
-const emptyMember = (): MemberDraft => ({ name: '', relation: 'ابن', birth_date: null, national_id: null, is_orphan: false, health_note: null, education: null })
+const emptyMember = (): MemberDraft => ({ name: '', relation: 'ابن', birth_date: null, national_id: null, gender: 'male', birth_order: null, is_orphan: false, health_note: null, education: null })
 
 
 export default function FamilyForm() {
@@ -31,7 +31,7 @@ export default function FamilyForm() {
   const [loadErr, setLoadErr] = useState('')
   const [dups, setDups] = useState<Duplicate[]>([])
   const [f, setF] = useState<FamilyInput>({
-    head_name: '', national_id: '', spouse_name: '', spouse_national_id: '', phones: [''], address: '', landmark: '', area_id: null,
+    head_name: '', national_id: '', spouse_name: '', spouse_national_id: '', spouse_status: null, phones: [''], address: '', landmark: '', area_id: null,
     members_count: 1, monthly_income: 0, income_source: '', housing: null, rent: 0, has_provider: false,
     notes: '', category_ids: [], members: [{ ...emptyMember(), relation: 'الأم' }],
   })
@@ -42,12 +42,12 @@ export default function FamilyForm() {
     repo.getFamily(id).then((x) => {
       if (!x) { setLoadErr('الحالة مش موجودة أو مش من صلاحيتك'); return }
       setF({
-        id: x.id, head_name: x.head_name, national_id: x.national_id, spouse_name: x.spouse_name, spouse_national_id: x.spouse_national_id, phones: x.phones.length ? x.phones : [''],
+        id: x.id, head_name: x.head_name, national_id: x.national_id, spouse_name: x.spouse_name, spouse_national_id: x.spouse_national_id, spouse_status: x.spouse_status, phones: x.phones.length ? x.phones : [''],
         address: x.address, landmark: x.landmark, area_id: x.area_id, members_count: x.members_count,
         monthly_income: x.monthly_income, income_source: x.income_source, housing: x.housing, rent: x.rent,
         has_provider: x.has_provider, notes: x.notes, category_ids: x.category_ids,
         // الأفراد بيتعدلوا من صفحة الحالة؛ هنا بنحتاجهم بس لحساب عدد الأيتام
-        members: x.members.map((m) => ({ name: m.name, relation: m.relation, birth_date: m.birth_date, national_id: m.national_id, is_orphan: m.is_orphan, health_note: m.health_note, education: m.education })),
+        members: x.members.map((m) => ({ name: m.name, relation: m.relation, birth_date: m.birth_date, national_id: m.national_id, gender: m.gender, birth_order: m.birth_order, is_orphan: m.is_orphan, health_note: m.health_note, education: m.education })),
       })
       setLoaded(true)
     }).catch((e) => setLoadErr(e.message))
@@ -102,6 +102,7 @@ export default function FamilyForm() {
       national_id: nid,
       spouse_name: f.spouse_name?.trim() || null,
       spouse_national_id: spouseNid,
+      spouse_status: (f.spouse_name?.trim() || spouseNid) ? f.spouse_status : null,
       phones,
       members: f.members.filter((m) => m.name.trim()),
       members_count: editing ? f.members_count : Math.max(1, f.members.filter((m) => m.name.trim()).length),
@@ -157,6 +158,12 @@ export default function FamilyForm() {
             <Field label="الرقم القومي للزوج / الزوجة" hint={spouseNidBad ? <span className="text-bad">الرقم القومي ١٤ رقم</span> : '١٤ رقم — اختياري'}>
               <input className="field num" inputMode="numeric" dir="ltr" maxLength={14} value={f.spouse_national_id ?? ''} onChange={(e) => up({ spouse_national_id: toLatinDigits(e.target.value).replace(/\D/g, '') })} />
             </Field>
+            <Field label="حالة الزوج / الزوجة" hint="مثلًا: أرملة لها أيتام ← الزوج «متوفى»">
+              <select className="field" value={f.spouse_status ?? ''} onChange={(e) => up({ spouse_status: (e.target.value || null) as FamilyInput['spouse_status'] })}>
+                <option value="">غير محدد</option>
+                {Object.entries(SPOUSE_STATUS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+              </select>
+            </Field>
             <Field label="المنطقة">
               <select className="field" value={f.area_id ?? ''} onChange={(e) => up({ area_id: e.target.value || null })}>
                 <option value="">اختار المنطقة</option>
@@ -195,7 +202,7 @@ export default function FamilyForm() {
                 <div className="grid gap-3 md:grid-cols-[2fr_1fr_1fr]">
                   <Field label="الاسم"><input className="field" value={m.name} onChange={(e) => up({ members: f.members.map((x, k) => (k === i ? { ...x, name: e.target.value } : x)) })} /></Field>
                   <Field label="صلة القرابة">
-                    <select className="field" value={m.relation} onChange={(e) => up({ members: f.members.map((x, k) => (k === i ? { ...x, relation: e.target.value } : x)) })}>
+                    <select className="field" value={m.relation} onChange={(e) => up({ members: f.members.map((x, k) => (k === i ? { ...x, relation: e.target.value, gender: genderFromRelation(e.target.value) ?? x.gender } : x)) })}>
                       {RELATIONS.map((r) => <option key={r}>{r}</option>)}
                     </select>
                   </Field>
@@ -205,6 +212,15 @@ export default function FamilyForm() {
                   </Field>
                   <Field label="الرقم القومي" hint={m.national_id && !/^\d{14}$/.test(m.national_id) ? <span className="text-bad">١٤ رقم</span> : undefined}>
                     <input className="field num" inputMode="numeric" dir="ltr" maxLength={14} value={m.national_id ?? ''} onChange={(e) => up({ members: f.members.map((x, k) => (k === i ? { ...x, national_id: toLatinDigits(e.target.value).replace(/\D/g, '') || null } : x)) })} />
+                  </Field>
+                  <Field label="النوع">
+                    <select className="field" value={m.gender ?? ''} onChange={(e) => up({ members: f.members.map((x, k) => (k === i ? { ...x, gender: (e.target.value || null) as MemberDraft['gender'] } : x)) })}>
+                      <option value="">غير محدد</option>
+                      {Object.entries(GENDERS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+                    </select>
+                  </Field>
+                  <Field label="ترتيب الميلاد" hint="١ = المولود الأول">
+                    <input className="field num" type="number" min={1} max={30} inputMode="numeric" value={m.birth_order ?? ''} onChange={(e) => up({ members: f.members.map((x, k) => (k === i ? { ...x, birth_order: e.target.value ? Math.min(30, Math.max(1, Math.floor(Number(e.target.value)))) : null } : x)) })} />
                   </Field>
                   <Field label="السنة الدراسية"><input className="field" placeholder="مثلًا: الصف الرابع الابتدائي" value={m.education ?? ''} onChange={(e) => up({ members: f.members.map((x, k) => (k === i ? { ...x, education: e.target.value || null } : x)) })} /></Field>
                 </div>

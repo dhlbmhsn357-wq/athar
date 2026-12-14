@@ -5,11 +5,15 @@ import { Pairs, Section, Sheet, Stats, Table } from '../components/ReportSheet'
 import { Button, Empty, ErrorBox, Loading, PageHeader } from '../components/ui'
 import { repo } from '../lib/db'
 import { downloadWorkbook } from '../lib/export/excel'
-import { HOUSING_LABEL, STATUS_LABEL, STATUS_ORDER, date, money } from '../lib/labels'
+import { GENDERS, HOUSING_LABEL, SPOUSE_STATUS, STATUS_LABEL, STATUS_ORDER, date, money } from '../lib/labels'
 import { areaName, useApp, userName } from '../lib/store'
 import { useAction, useAsync } from '../lib/useAsync'
 import { periodLabel } from '../lib/whatsapp'
 import { monthOptions, thisMonth } from '../lib/period'
+
+/** ترتيب الأفراد في التقرير: بترتيب الميلاد المسجّل، وبعده تاريخ الميلاد */
+const membersSorted = <T extends { birth_order: number | null; birth_date: string | null }>(ms: T[]): T[] =>
+  [...ms].sort((a, b) => (a.birth_order ?? 99) - (b.birth_order ?? 99) || (a.birth_date ?? '9').localeCompare(b.birth_date ?? '9'))
 
 export default function Reports() {
   const [sp, setSp] = useSearchParams()
@@ -232,6 +236,7 @@ function CaseReport({ id }: { id: string }) {
         ['الكود', f.code], ['رب/ربة الأسرة', f.head_name],
         ['الرقم القومي', f.national_id ?? '—'],
         ['اسم الزوج / الزوجة', f.spouse_name ?? '—'], ['الرقم القومي للزوج / الزوجة', f.spouse_national_id ?? '—'],
+        ['حالة الزوج / الزوجة', f.spouse_status ? SPOUSE_STATUS[f.spouse_status] : '—'],
         ['التليفون', f.phones.join(' / ') || '—'],
         ['المنطقة', areaName(f.area_id)], ['العنوان', f.address ?? '—'],
         ['عدد الأفراد', f.members_count], ['الدخل الشهري', Math.round(f.monthly_income)],
@@ -247,13 +252,13 @@ function CaseReport({ id }: { id: string }) {
         {
           heading: 'أفراد الأسرة',
           columns: [
-            { header: 'الاسم', key: 'name', width: 28 }, { header: 'صلة القرابة', key: 'relation', width: 16 },
-            { header: 'الرقم القومي', key: 'nid', width: 20 },
+            { header: 'الترتيب', key: 'order', width: 9 }, { header: 'الاسم', key: 'name', width: 28 }, { header: 'صلة القرابة', key: 'relation', width: 16 },
+            { header: 'النوع', key: 'gender', width: 10 }, { header: 'الرقم القومي', key: 'nid', width: 20 },
             { header: 'تاريخ الميلاد', key: 'birth', width: 16 }, { header: 'يتيم', key: 'orphan', width: 10 },
             { header: 'السنة الدراسية', key: 'education', width: 24 },
           ],
-          rows: f.members.map((m) => ({
-            name: m.name, relation: m.relation, nid: m.national_id ?? '—', birth: m.birth_date ?? '—',
+          rows: membersSorted(f.members).map((m) => ({
+            order: m.birth_order ?? '—', name: m.name, relation: m.relation, gender: m.gender ? GENDERS[m.gender] : '—', nid: m.national_id ?? '—', birth: m.birth_date ?? '—',
             orphan: m.is_orphan ? 'نعم' : '—', education: m.education ?? '—',
           })),
         },
@@ -283,6 +288,7 @@ function CaseReport({ id }: { id: string }) {
             ['الرقم القومي', f.national_id ? <bdi dir="ltr" className="num" key="n">{f.national_id}</bdi> : '—'],
             ['اسم الزوج / الزوجة', f.spouse_name || '—'],
             ['الرقم القومي للزوج / الزوجة', f.spouse_national_id ? <bdi dir="ltr" className="num" key="sn">{f.spouse_national_id}</bdi> : '—'],
+            ['حالة الزوج / الزوجة', f.spouse_status ? SPOUSE_STATUS[f.spouse_status] : '—'],
             ['التليفون', f.phones.length ? <bdi dir="ltr" className="num" key="p">{f.phones.join(' / ')}</bdi> : '—'],
             ['المنطقة', areaName(f.area_id)],
             ['العنوان', f.address || '—'],
@@ -308,9 +314,9 @@ function CaseReport({ id }: { id: string }) {
         </Section>
 
         <Section title={`أفراد الأسرة (${f.members.length.toLocaleString('ar-EG')})`}>
-          <Table head={['الاسم', 'صلة القرابة', 'الرقم القومي', 'تاريخ الميلاد', 'السنة الدراسية', 'ملاحظات']} align={['r', 'r', 'l', 'l', 'r', 'r']}
-            rows={f.members.map((m) => [
-              m.name, m.relation, m.national_id ?? '—',
+          <Table head={['الترتيب', 'الاسم', 'صلة القرابة', 'النوع', 'الرقم القومي', 'تاريخ الميلاد', 'السنة الدراسية', 'ملاحظات']} align={['r', 'r', 'r', 'r', 'l', 'l', 'r', 'r']}
+            rows={membersSorted(f.members).map((m) => [
+              m.birth_order ? m.birth_order.toLocaleString('ar-EG') : '—', m.name, m.relation, m.gender ? GENDERS[m.gender] : '—', m.national_id ?? '—',
               m.birth_date ? date(m.birth_date) : '—', m.education || '—', m.is_orphan ? 'يتيم' : '—',
             ])} />
         </Section>
