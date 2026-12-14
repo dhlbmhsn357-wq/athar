@@ -1,4 +1,5 @@
 import { needScore } from '../needScore'
+import { genderFromRelation } from '../labels'
 import type {
   AppUser, ApprovalRequest, Area, Assessment, Category, Family, FamilyMember, FamilyStatus, HistoryEntry,
   Housing, Settings, Task, Volunteer,
@@ -185,7 +186,7 @@ export function buildDemoState(): DemoState {
     let hasProvider = false
     const kids = 1 + Math.floor(r() * 4)
     let orphans = 0
-    const mem: Omit<FamilyMember, 'id' | 'family_id' | 'national_id'>[] = []
+    const mem: Omit<FamilyMember, 'id' | 'family_id' | 'national_id' | 'gender' | 'birth_order'>[] = []
     const fam = pick(FAMILY)
 
     if (kind < 0.38) {
@@ -232,7 +233,7 @@ export function buildDemoState(): DemoState {
     const f: Family = {
       id, code: `F-${String(seq).padStart(5, '0')}`, head_name: headName, status_note: null,
       national_id: r() < 0.92 ? `2${String(Math.floor(r() * 1e13)).padStart(13, '0')}` : null,
-      spouse_name: null, spouse_national_id: null,
+      spouse_name: null, spouse_national_id: null, spouse_status: null,
       phones: [`01${pick(['0', '1', '2', '5'])}${String(Math.floor(r() * 1e8)).padStart(8, '0')}`],
       address: `${pick(STREETS)}، ${area.name}`, landmark: r() < 0.4 ? 'بجوار البقال' : null,
       area_id: area.id, members_count: mem.length, monthly_income: income,
@@ -244,7 +245,7 @@ export function buildDemoState(): DemoState {
     }
     f.need_score = needScore({ ...f, orphans }, categories).total
     families.push(f)
-    mem.forEach((m, k) => members.push({ national_id: null, ...m, id: `${id}-m${k}`, family_id: id }))
+    mem.forEach((m, k) => members.push({ national_id: null, gender: genderFromRelation(m.relation), birth_order: null, ...m, id: `${id}-m${k}`, family_id: id }))
     history.push({ family_id: id, at: f.created_at, user_id: f.created_by, action: 'create', detail: 'تسجيل الحالة' })
 
     if (['approved', 'pending_approval', 'suspended', 'closed', 'rejected'].includes(status)) {

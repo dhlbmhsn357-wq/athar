@@ -800,7 +800,7 @@ export class DemoRepo implements Repo {
       this.s.seq++
       const f: Family = {
         id: `f-${uid()}`, code: `F-${String(this.s.seq).padStart(5, '0')}`, head_name: row.head_name,
-        national_id: row.national_id, spouse_name: null, spouse_national_id: null,
+        national_id: row.national_id, spouse_name: null, spouse_national_id: null, spouse_status: null,
         phones: row.phones, address: row.address, landmark: null,
         area_id: area?.id ?? null, members_count: Math.max(1, row.members_count), monthly_income: row.monthly_income,
         income_source: null, housing: null, rent: 0, has_provider: false, need_score: 0, status: 'new',
