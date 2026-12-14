@@ -34,6 +34,8 @@ export interface Family {
   /** اسم الزوج/الزوجة ورقمه القومي */
   spouse_name: string | null
   spouse_national_id: string | null
+  /** حالة الزوج/الزوجة: موجود | متوفى | مطلق | غائب */
+  spouse_status: SpouseStatus | null
   phones: string[]
   address: string | null
   landmark: string | null
@@ -55,6 +57,9 @@ export interface Family {
   created_by: string | null
 }
 
+export type SpouseStatus = 'present' | 'deceased' | 'divorced' | 'absent'
+export type Gender = 'male' | 'female'
+
 export interface FamilyMember {
   id: string
   family_id: string
@@ -62,6 +67,9 @@ export interface FamilyMember {
   relation: string
   birth_date: string | null
   national_id: string | null
+  gender: Gender | null
+  /** ترتيب الميلاد (١ = المولود الأول) */
+  birth_order: number | null
   is_orphan: boolean
   health_note: string | null
   /** السنة الدراسية */
