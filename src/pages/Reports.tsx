@@ -1,6 +1,7 @@
 import { FileSpreadsheet, Printer } from 'lucide-react'
 import { useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
+import CustomReport from './CustomReport'
 import { Pairs, Section, Sheet, Stats, Table } from '../components/ReportSheet'
 import { Button, Empty, ErrorBox, Loading, PageHeader } from '../components/ui'
 import { repo } from '../lib/db'
@@ -9,7 +10,8 @@ import { GENDERS, HOUSING_LABEL, SPOUSE_STATUS, STATUS_LABEL, STATUS_ORDER, date
 import { areaName, useApp, userName } from '../lib/store'
 import { useAction, useAsync } from '../lib/useAsync'
 import { periodLabel } from '../lib/whatsapp'
-import { monthOptions, thisMonth } from '../lib/period'
+import { monthOptions, thisMonth, today } from '../lib/period'
+import { MONEY_TYPE } from '../lib/money'
 
 /** ترتيب الأفراد في التقرير: بترتيب الميلاد المسجّل، وبعده تاريخ الميلاد */
 const membersSorted = <T extends { birth_order: number | null; birth_date: string | null }>(ms: T[]): T[] =>
@@ -19,16 +21,18 @@ export default function Reports() {
   const [sp, setSp] = useSearchParams()
   const family = sp.get('family')
   const [period, setPeriod] = useState(sp.get('period') ?? thisMonth())
+  const tab = sp.get('tab') === 'custom' ? 'custom' : sp.get('tab') === 'donors' ? 'donors' : 'month'
+  const goTab = (t: string) => setSp(t === 'month' ? {} : { tab: t }, { replace: true })
 
   return (
     <div>
       <PageHeader
         tour="page-reports"
         title="التقارير"
-        sub={family ? 'تقرير حالة' : `تقرير شهر ${periodLabel(period)}`}
+        sub={family ? 'تقرير حالة' : tab === 'custom' ? 'تقرير مخصص' : tab === 'donors' ? 'بيان المتبرعين' : `تقرير شهر ${periodLabel(period)}`}
         actions={
           <div className="no-print flex flex-wrap gap-2">
-            {!family && (
+            {!family && tab === 'month' && (
               <select className="field w-auto" value={period} aria-label="الشهر"
                 onChange={(e) => { setPeriod(e.target.value); setSp({ period: e.target.value }, { replace: true }) }}>
                 {monthOptions(period).map((m) => <option key={m} value={m}>{periodLabel(m)}</option>)}
@@ -38,7 +42,17 @@ export default function Reports() {
           </div>
         }
       />
-      {family ? <CaseReport id={family} /> : <MonthReport period={period} />}
+      {!family && (
+        <div className="no-print mb-4 flex flex-wrap gap-2">
+          <Button kind={tab === 'month' ? 'primary' : 'secondary'} onClick={() => goTab('month')}>التقرير الشهري</Button>
+          <Button kind={tab === 'custom' ? 'primary' : 'secondary'} onClick={() => goTab('custom')}>تقرير مخصص</Button>
+          <Button kind={tab === 'donors' ? 'primary' : 'secondary'} onClick={() => goTab('donors')}>بيان المتبرعين</Button>
+        </div>
+      )}
+      {family ? <CaseReport id={family} />
+        : tab === 'custom' ? <CustomReport />
+        : tab === 'donors' ? <DonorsStatement />
+        : <MonthReport period={period} />}
     </div>
   )
 }
@@ -341,6 +355,76 @@ function CaseReport({ id }: { id: string }) {
           </Section>
         )}
       </Sheet>
+    </>
+  )
+}
+
+// ============================================================
+// بيان المتبرعين (Excel): الاسم، تاريخ التبرع، المبلغ، وإجمالي كل نوع صدقة
+// ============================================================
+const FUND_KIND_LABEL: Record<string, string> = { ...MONEY_TYPE, urgent: 'حالة عاجلة' }
+const kindLabel = (k: string) => FUND_KIND_LABEL[k] ?? k
+
+function DonorsStatement() {
+  const org = useApp((s) => s.settings?.org_name) ?? 'الجمعية'
+  const [from, setFrom] = useState(`${today().slice(0, 4)}-01-01`)
+  const [to, setTo] = useState(today())
+  const rep = useAsync(() => repo.donorsReport(from, to), [from, to])
+  const { busy, act } = useAction()
+
+  const rows = rep.data ?? []
+  const totals = new Map<string, number>()
+  for (const r of rows) totals.set(r.money_type, (totals.get(r.money_type) ?? 0) + r.amount)
+  const grand = rows.reduce((t, r) => t + r.amount, 0)
+
+  const excel = () => act(async () => {
+    await downloadWorkbook(`بيان-المتبرعين-${from}-${to}`, [{
+      name: 'المتبرعين',
+      title: 'بيان المتبرعين',
+      subtitle: `${org} — من ${from} إلى ${to}`,
+      summary: [...totals.entries()].map(([k, v]) => [`إجمالي ${kindLabel(k)}`, Math.round(v)] as [string, number])
+        .concat([['الإجمالي الكلي', Math.round(grand)]]),
+      sections: [
+        {
+          heading: 'إجمالي كل نوع صدقة',
+          columns: [{ header: 'النوع', key: 'k', width: 24 }, { header: 'عدد التبرعات', key: 'n', width: 14 }, { header: 'الإجمالي', key: 'v', width: 18, money: true }],
+          rows: [...totals.entries()].map(([k, v]) => ({ k: kindLabel(k), n: rows.filter((r) => r.money_type === k).length, v })),
+        },
+        {
+          heading: 'التبرعات',
+          columns: [
+            { header: 'المتبرع', key: 'name', width: 30 },
+            { header: 'تاريخ التبرع', key: 'at', width: 16 },
+            { header: 'نوع الصدقة', key: 'kind', width: 18 },
+            { header: 'المبلغ', key: 'amount', width: 16, money: true },
+          ],
+          rows: rows.map((r) => ({ name: r.donor_name, at: r.received_at, kind: kindLabel(r.money_type), amount: r.amount })),
+        },
+      ],
+    }])
+  })
+
+  return (
+    <>
+      <div className="no-print mb-3 flex flex-wrap items-center gap-2 text-sm">
+        <label>من <input type="date" className="field w-auto" value={from} onChange={(e) => setFrom(e.target.value)} /></label>
+        <label>إلى <input type="date" className="field w-auto" value={to} onChange={(e) => setTo(e.target.value)} /></label>
+      </div>
+      {rep.error ? <ErrorBox text={rep.error} retry={rep.reload} /> : !rep.data ? <Loading /> : (
+        <>
+          <Toolbar onExcel={excel} busy={busy} />
+          <Sheet org={org} title="بيان المتبرعين" subtitle={`من ${date(from)} إلى ${date(to)}`}>
+            <Stats items={[...totals.entries()].map(([k, v]) => ({ label: kindLabel(k), value: money(v) }))
+              .concat([{ label: 'الإجمالي', value: money(grand) }])} />
+            <Section title="التبرعات">
+              {rows.length === 0 ? <Empty title="مفيش تبرعات في الفترة دي" /> : (
+                <Table head={['المتبرع', 'تاريخ التبرع', 'نوع الصدقة', 'المبلغ']} align={['r', 'c', 'r', 'l']}
+                  rows={rows.map((r) => [r.donor_name, date(r.received_at), kindLabel(r.money_type), money(r.amount)])} />
+              )}
+            </Section>
+          </Sheet>
+        </>
+      )}
     </>
   )
 }

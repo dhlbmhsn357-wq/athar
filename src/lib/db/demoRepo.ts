@@ -7,7 +7,7 @@ import type {
   AppUser, ApprovalRequest, Area, DashboardStats, DocumentRec, Duplicate, Family, FamilyDocs, FamilyFilter, FamilyFull,
   FamilyInput, FamilyStatus, ImportResult, ImportRow, Settings, Task, VoteChoice,
   DonorInput, DonorRow, MonthReport, MonthSummary, Receipt,
-  DeletableEntity, DeletedRecord,
+  DeletableEntity, DeletedRecord, ReportFamily, DonorReportRow,
   AidPlanInput, AidRow, AidSummary, AidType,
   ItemInput, ResourcesSummary, StoreItem,
   DonorStatement, MoneyMove, Pledge, PledgeDue, StockMove,
@@ -1589,6 +1589,38 @@ export class DemoRepo implements Repo {
   async aidProofs(dueId: string) {
     await delay()
     return this.s.documents.filter((d) => (d as { owner_type?: string }).owner_type === 'aid_due' && d.owner_id === dueId)
+  }
+
+
+  async reportFamilies(): Promise<ReportFamily[]> {
+    await delay()
+    return this.visible(this.me()).map((f) => {
+      const plan = this.s.aidPlans.find((p) => p.family_id === f.id && p.status === 'active')
+      const last = this.s.aidDues
+        .filter((d) => d.family_id === f.id && d.status === 'delivered' && d.delivered_at)
+        .sort((a, b) => b.delivered_at!.localeCompare(a.delivered_at!))[0]
+      return {
+        family: f,
+        area: this.s.areas.find((a) => a.id === f.area_id)?.name ?? '',
+        categories: f.category_ids.map((id) => this.s.categories.find((c) => c.id === id)?.name ?? '').filter(Boolean),
+        members: this.s.members.filter((m) => m.family_id === f.id),
+        due_day: plan?.due_day ?? null, plan_amount: plan?.amount ?? null,
+        last_amount: last ? last.paid_amount : null, last_date: last ? cairoDate(last.delivered_at!) : null,
+      }
+    })
+  }
+
+  async donorsReport(from: string, to: string): Promise<DonorReportRow[]> {
+    await delay()
+    if (!hasRole(this.me(), 'admin', 'treasurer', 'donor_officer', 'auditor')) return []
+    return this.s.donations
+      .filter((d) => !d.cancelled_reason && cairoDate(d.received_at) >= from && cairoDate(d.received_at) <= to)
+      .sort((a, b) => b.received_at.localeCompare(a.received_at))
+      .map((d) => ({
+        donor_name: this.s.donors.find((x) => x.id === d.donor_id)?.name ?? d.source_name ?? '—',
+        received_at: cairoDate(d.received_at), amount: d.amount,
+        money_type: this.s.funds.find((f) => f.id === d.fund_id)?.kind ?? 'sadaqa',
+      }))
   }
 
   async monthReport(period: string): Promise<MonthReport> {
