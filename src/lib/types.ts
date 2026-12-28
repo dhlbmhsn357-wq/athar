@@ -573,3 +573,27 @@ export interface ResourcesSummary {
   stock_value: number
   in_this_month: number
 }
+
+/** حالة كاملة لبناء التقارير المخصصة: بياناتها + أفرادها + المنطقة + الخطة + آخر مساعدة */
+export interface ReportFamily {
+  family: Family
+  area: string
+  /** أسماء التصنيفات (الصفة): أرملة، أيتام… */
+  categories: string[]
+  members: FamilyMember[]
+  /** يوم المساعدة الشهرية ومبلغها (من الخطة النشطة) */
+  due_day: number | null
+  plan_amount: number | null
+  /** آخر مساعدة اتسلّمت فعلًا */
+  last_amount: number | null
+  last_date: string | null
+}
+
+/** صف تقرير المتبرعين: كل تبرع على حدة */
+export interface DonorReportRow {
+  donor_name: string
+  received_at: string
+  amount: number
+  /** نوع الصدقة = نوع الصندوق: zakat | sadaqa | orphan | restricted | urgent */
+  money_type: string
+}

@@ -5,14 +5,15 @@ import { STATUS_LABEL } from '../labels'
 import { areaSubtree } from '../permissions'
 import type {
   AppUser, ApprovalRequest, Area, Category, DashboardStats, DocumentRec, Duplicate, Family, FamilyDocs, FamilyFilter,
-  FamilyFull, FamilyInput, FamilyStatus, ImportBatch, ImportResult, ImportRow, MemberUpdate, NewMember, Settings, Task,
+  FamilyFull, FamilyInput, FamilyMember, FamilyStatus, ImportBatch, ImportResult, ImportRow, MemberUpdate, NewMember, Settings, Task,
   Volunteer, VoteChoice,
   Donation, DonorInput, DonorRow, MonthReport, MonthSummary, Pledge, PledgeDue, Receipt, Fund, MoneyMoves, DonorStatement,
-  DeletableEntity, DeletedRecord,
+  DeletableEntity, DeletedRecord, ReportFamily, DonorReportRow,
   AidDue, AidPlan, AidPlanInput, AidRow, AidSummary, AidType,
   ItemInput, ResourcesSummary, StockMove, StoreItem, StorageUsage,
 } from '../types'
 import { normalizeUsername, passwordError, usernameError, usernameToEmail } from '../accounts'
+import { cairoDate } from '../period'
 import type { Repo } from './repo'
 
 const FAMILY_COLS = 'id,code,head_name,national_id,spouse_name,spouse_national_id,spouse_status,phones,address,landmark,area_id,members_count,monthly_income,income_source,housing,rent,has_provider,need_score,status,status_note,next_review_at,notes,created_at,created_by,family_categories(category_id)'
@@ -744,6 +745,67 @@ export class SupabaseRepo implements Repo {
       .eq('owner_type', 'aid_due').eq('owner_id', dueId).is('deleted_at', null)
       .order('created_at', { ascending: false })) as DocumentRec[]
     return rows.map((d) => ({ ...d, file_name: d.file_name || 'توثيق التسليم' }))
+  }
+
+
+  /** يجيب كل صفوف استعلام على صفحات من ألف (حد PostgREST) */
+  private async fetchAll<T>(build: () => { range: (a: number, b: number) => PromiseLike<{ data: unknown; error: { message: string } | null }> }): Promise<T[]> {
+    const out: T[] = []
+    for (let from = 0; ; from += PAGE_ROWS) {
+      const page = check(await build().range(from, from + PAGE_ROWS - 1)) as unknown as T[]
+      out.push(...page)
+      if (page.length < PAGE_ROWS) break
+    }
+    return out
+  }
+
+  async reportFamilies(): Promise<ReportFamily[]> {
+    const MEMBER_COLS = 'id,family_id,name,relation,birth_date,national_id,gender,birth_order,is_orphan,health_note,education'
+    const [fams, cats, areas, plans, dues] = await Promise.all([
+      this.fetchAll<FamilyRow & { family_members: FamilyMember[] }>(
+        () => this.sb.from('families').select(`${FAMILY_COLS},family_members(${MEMBER_COLS})`)
+          .is('deleted_at', null).is('family_members.deleted_at', null).order('code').order('id')),
+      this.listCategories(),
+      this.listAreas(),
+      this.fetchAll<{ family_id: string; due_day: number | null; amount: number }>(
+        () => this.sb.from('aid_plans').select('family_id,due_day,amount').eq('status', 'active').is('deleted_at', null).order('id')),
+      this.fetchAll<{ family_id: string; paid_amount: number; delivered_at: string }>(
+        () => this.sb.from('aid_dues').select('family_id,paid_amount,delivered_at').eq('status', 'delivered').not('delivered_at', 'is', null).is('deleted_at', null).order('delivered_at', { ascending: false }).order('id')),
+    ])
+    const catName = new Map(cats.map((c) => [c.id, c.name]))
+    const areaNm = new Map(areas.map((a) => [a.id, a.name]))
+    const plan = new Map<string, { due_day: number | null; amount: number }>()
+    for (const p of plans) if (!plan.has(p.family_id)) plan.set(p.family_id, { due_day: p.due_day, amount: Number(p.amount) })
+    const last = new Map<string, { amount: number; at: string }>()
+    for (const d of dues) if (!last.has(d.family_id)) last.set(d.family_id, { amount: Number(d.paid_amount), at: d.delivered_at })
+    return fams.map((row) => {
+      const members = row.family_members ?? []
+      const family = toFamily(row)
+      const l = last.get(family.id)
+      return {
+        family: { ...family, monthly_income: Number(family.monthly_income), rent: Number(family.rent) },
+        area: (family.area_id && areaNm.get(family.area_id)) || '',
+        categories: family.category_ids.map((id) => catName.get(id) ?? '').filter(Boolean),
+        members: [...members].sort((x, y) => (x.birth_order ?? 99) - (y.birth_order ?? 99) || (x.birth_date ?? '9').localeCompare(y.birth_date ?? '9')),
+        due_day: plan.get(family.id)?.due_day ?? null,
+        plan_amount: plan.get(family.id)?.amount ?? null,
+        last_amount: l ? l.amount : null,
+        last_date: l ? cairoDate(l.at) : null,
+      }
+    })
+  }
+
+  async donorsReport(from: string, to: string): Promise<DonorReportRow[]> {
+    const lo = new Date(`${from}T00:00:00Z`); lo.setUTCDate(lo.getUTCDate() - 1)
+    const hi = new Date(`${to}T00:00:00Z`); hi.setUTCDate(hi.getUTCDate() + 2)
+    const rows = await this.fetchAll<{ id: string; amount: number; received_at: string; source_name: string | null; donors: { name: string } | null; funds: { kind: string } | null }>(
+      () => this.sb.from('donations').select('id,amount,received_at,source_name,donors(name),funds(kind)')
+        .is('cancelled_reason', null).gte('received_at', lo.toISOString()).lt('received_at', hi.toISOString())
+        .order('received_at', { ascending: false }).order('id'))
+    return rows
+      .map((r) => ({ ...r, day: cairoDate(r.received_at) }))
+      .filter((r) => r.day >= from && r.day <= to)
+      .map((r) => ({ donor_name: r.donors?.name ?? r.source_name ?? '—', received_at: r.day, amount: Number(r.amount), money_type: r.funds?.kind ?? 'sadaqa' }))
   }
 
   async monthReport(period: string) {

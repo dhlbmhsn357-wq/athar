@@ -5,7 +5,7 @@ import type {
   Donation, DonorInput, DonorRow, MonthReport, MonthSummary, PayMethod, Receipt,
   AidDue, AidPlan, AidPlanInput, AidRow, AidSummary, AidType,
   ItemInput, ResourcesSummary, StockMove, StoreItem, StorageUsage, Fund, MoneyMoves, DonorStatement,
-  DeletableEntity, DeletedRecord,
+  DeletableEntity, DeletedRecord, ReportFamily, DonorReportRow,
 } from '../types'
 
 /**
@@ -183,6 +183,11 @@ export interface Repo {
   attachAidProof(dueId: string, file: File): Promise<void>
   /** مستندات مربوطة باستحقاق مساعدة */
   aidProofs(dueId: string): Promise<DocumentRec[]>
+
+  /** كل الحالات اللي المستخدم يشوفها بأفرادها وخطتها وآخر مساعدة — أساس التقرير المخصص */
+  reportFamilies(): Promise<ReportFamily[]>
+  /** تقرير المتبرعين: كل التبرعات الغير ملغاة في الفترة (تاريخ YYYY-MM-DD، شاملة الطرفين) */
+  donorsReport(from: string, to: string): Promise<DonorReportRow[]>
 
   /** بيانات التقرير الشهري */
   monthReport(period: string): Promise<MonthReport>
