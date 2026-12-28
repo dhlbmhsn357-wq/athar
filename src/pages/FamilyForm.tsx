@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { Button, Check, ErrorBox, Field, Loading, NeedGauge, PageHeader, Panel } from '../components/ui'
 import { repo } from '../lib/db'
+import { EDU_SUGGESTIONS } from '../lib/education'
 import { toLatinDigits } from '../lib/arabic'
 import { GENDERS, genderFromRelation, HOUSING_LABEL, RELATIONS, SPOUSE_STATUS } from '../lib/labels'
 import { needScore } from '../lib/needScore'
@@ -222,7 +223,7 @@ export default function FamilyForm() {
                   <Field label="ترتيب الميلاد" hint="١ = المولود الأول">
                     <input className="field num" type="number" min={1} max={30} inputMode="numeric" value={m.birth_order ?? ''} onChange={(e) => up({ members: f.members.map((x, k) => (k === i ? { ...x, birth_order: e.target.value ? Math.min(30, Math.max(1, Math.floor(Number(e.target.value)))) : null } : x)) })} />
                   </Field>
-                  <Field label="السنة الدراسية"><input className="field" placeholder="مثلًا: الصف الرابع الابتدائي" value={m.education ?? ''} onChange={(e) => up({ members: f.members.map((x, k) => (k === i ? { ...x, education: e.target.value || null } : x)) })} /></Field>
+                  <Field label="السنة الدراسية"><input className="field" list="edu-stages" placeholder="مثلًا: الصف الرابع الابتدائي" value={m.education ?? ''} onChange={(e) => up({ members: f.members.map((x, k) => (k === i ? { ...x, education: e.target.value || null } : x)) })} /><datalist id="edu-stages">{EDU_SUGGESTIONS.map((x) => <option key={x} value={x} />)}</datalist></Field>
                 </div>
                 <div className="mt-2 flex items-center justify-between">
                   <Check checked={m.is_orphan} onChange={(v) => up({ members: f.members.map((x, k) => (k === i ? { ...x, is_orphan: v } : x)) })}>يتيم</Check>

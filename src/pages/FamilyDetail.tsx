@@ -9,6 +9,7 @@ import FilePicker from '../components/FilePicker'
 import DocsDownload from '../components/DocsDownload'
 import { Button, Check, Chip, Empty, ErrorBox, Field, Loading, Modal, NeedGauge, Panel, StatusBadge, Tabs } from '../components/ui'
 import { repo } from '../lib/db'
+import { EDU_SUGGESTIONS } from '../lib/education'
 import { toLatinDigits } from '../lib/arabic'
 import {
   date, dateTime, DOC_KINDS, GENDERS, genderFromRelation, HOUSING_LABEL, money, people, PRIORITY_LABEL, RELATIONS, SENSITIVE_DOC_KINDS,
@@ -218,7 +219,7 @@ function MembersTab({ f, canEdit, reload }: { f: FamilyFull; canEdit: boolean; r
               <input className="field num" inputMode="numeric" dir="ltr" maxLength={14} value={edit.national_id ?? ''} onChange={(e) => setEdit({ ...edit, national_id: toLatinDigits(e.target.value).replace(/\D/g, '') || null })} />
             </Field>
             <Field label="الحالة الصحية" hint="حساسة" className="md:col-span-2"><input className="field" value={edit.health_note ?? ''} onChange={(e) => setEdit({ ...edit, health_note: e.target.value || null })} /></Field>
-            <Field label="السنة الدراسية" className="md:col-span-2"><input className="field" placeholder="مثلًا: الصف الرابع الابتدائي" value={edit.education ?? ''} onChange={(e) => setEdit({ ...edit, education: e.target.value || null })} /></Field>
+            <Field label="السنة الدراسية" className="md:col-span-2"><input className="field" list="edu-stages" placeholder="مثلًا: الصف الرابع الابتدائي" value={edit.education ?? ''} onChange={(e) => setEdit({ ...edit, education: e.target.value || null })} /><datalist id="edu-stages">{EDU_SUGGESTIONS.map((x) => <option key={x} value={x} />)}</datalist></Field>
             <Check checked={!!edit.is_orphan} onChange={(v) => setEdit({ ...edit, is_orphan: v })}>يتيم</Check>
           </div>
         )}

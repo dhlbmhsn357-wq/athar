@@ -12,6 +12,7 @@ import { useAction, useAsync } from '../lib/useAsync'
 import { periodLabel } from '../lib/whatsapp'
 import { monthOptions, thisMonth, today } from '../lib/period'
 import { MONEY_TYPE } from '../lib/money'
+import { EDU_STAGES, eduStage } from '../lib/education'
 
 /** ترتيب الأفراد في التقرير: بترتيب الميلاد المسجّل، وبعده تاريخ الميلاد */
 const membersSorted = <T extends { birth_order: number | null; birth_date: string | null }>(ms: T[]): T[] =>
@@ -269,11 +270,12 @@ function CaseReport({ id }: { id: string }) {
             { header: 'الترتيب', key: 'order', width: 9 }, { header: 'الاسم', key: 'name', width: 28 }, { header: 'صلة القرابة', key: 'relation', width: 16 },
             { header: 'النوع', key: 'gender', width: 10 }, { header: 'الرقم القومي', key: 'nid', width: 20 },
             { header: 'تاريخ الميلاد', key: 'birth', width: 16 }, { header: 'يتيم', key: 'orphan', width: 10 },
+            { header: 'المرحلة', key: 'stage', width: 14 },
             { header: 'السنة الدراسية', key: 'education', width: 24 },
           ],
           rows: membersSorted(f.members).map((m) => ({
             order: m.birth_order ?? '—', name: m.name, relation: m.relation, gender: m.gender ? GENDERS[m.gender] : '—', nid: m.national_id ?? '—', birth: m.birth_date ?? '—',
-            orphan: m.is_orphan ? 'نعم' : '—', education: m.education ?? '—',
+            orphan: m.is_orphan ? 'نعم' : '—', stage: stageOf(m.education), education: m.education ?? '—',
           })),
         },
         {
@@ -328,10 +330,10 @@ function CaseReport({ id }: { id: string }) {
         </Section>
 
         <Section title={`أفراد الأسرة (${f.members.length.toLocaleString('ar-EG')})`}>
-          <Table head={['الترتيب', 'الاسم', 'صلة القرابة', 'النوع', 'الرقم القومي', 'تاريخ الميلاد', 'السنة الدراسية', 'ملاحظات']} align={['r', 'r', 'r', 'r', 'l', 'l', 'r', 'r']}
+          <Table head={['الترتيب', 'الاسم', 'صلة القرابة', 'النوع', 'الرقم القومي', 'تاريخ الميلاد', 'المرحلة', 'السنة الدراسية', 'ملاحظات']} align={['r', 'r', 'r', 'r', 'l', 'l', 'r', 'r', 'r']}
             rows={membersSorted(f.members).map((m) => [
               m.birth_order ? m.birth_order.toLocaleString('ar-EG') : '—', m.name, m.relation, m.gender ? GENDERS[m.gender] : '—', m.national_id ?? '—',
-              m.birth_date ? date(m.birth_date) : '—', m.education || '—', m.is_orphan ? 'يتيم' : '—',
+              m.birth_date ? date(m.birth_date) : '—', stageOf(m.education), m.education || '—', m.is_orphan ? 'يتيم' : '—',
             ])} />
         </Section>
 
@@ -358,6 +360,8 @@ function CaseReport({ id }: { id: string }) {
     </>
   )
 }
+
+const stageOf = (text: string | null) => { const s = eduStage(text); return s ? EDU_STAGES[s] : '—' }
 
 // ============================================================
 // بيان المتبرعين (Excel): الاسم، تاريخ التبرع، المبلغ، وإجمالي كل نوع صدقة
