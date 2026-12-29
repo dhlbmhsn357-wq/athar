@@ -1,6 +1,7 @@
 import { FileSpreadsheet, Printer, RotateCcw } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { Button, Check, ErrorBox, Loading, Panel } from '../components/ui'
+import { compareAid, isAidSort } from '../lib/aidSort'
 import { repo } from '../lib/db'
 import { downloadWorkbook } from '../lib/export/excel'
 import { GENDERS, HOUSING_LABEL, SPOUSE_STATUS, STATUS_LABEL, STATUS_ORDER, date, money } from '../lib/labels'
@@ -211,11 +212,15 @@ export default function CustomReport() {
   const [f, setF] = useState<Filters>(EMPTY)
   const [cols, setCols] = useState<string[]>(DEFAULT_COLS)
   const [perMember, setPerMember] = useState(false)
+  const [order, setOrder] = useState<'code' | 'aid_high' | 'aid_low'>('code')
   const [title, setTitle] = useState('تقرير الحالات')
   const set = (p: Partial<Filters>) => setF((x) => ({ ...x, ...p }))
 
   const catIdByName = useMemo(() => new Map((cats.data ?? []).map((c) => [c.name, c.id])), [cats.data])
-  const rows = useMemo(() => applyFilters(data.data ?? [], f, catIdByName), [data.data, f, catIdByName])
+  const rows = useMemo(() => {
+    const found = applyFilters(data.data ?? [], f, catIdByName)
+    return isAidSort(order) ? [...found].sort((a, b) => compareAid(order, a.plan_amount, b.plan_amount)) : found
+  }, [data.data, f, catIdByName, order])
 
   if (data.error) return <ErrorBox text={data.error} retry={data.reload} />
   if (!data.data || !cats.data || !areas.data) return <Loading />
@@ -337,6 +342,20 @@ export default function CustomReport() {
                 </div>
               )}
             </div>
+
+            <label className="block text-[12px] font-semibold text-ink-soft">
+              الترتيب
+              <select className="field mt-1.5 max-w-md font-normal" value={order} onChange={(e) => {
+                const v = e.target.value as typeof order
+                setOrder(v)
+                // الترتيب بالمساعدة من غير عمودها مالوش معنى
+                if (v !== 'code' && !cols.includes('plan')) setCols([...cols, 'plan'])
+              }}>
+                <option value="code">بالكود</option>
+                <option value="aid_high">قيمة المساعدة الشهرية: من الأعلى للأدنى</option>
+                <option value="aid_low">قيمة المساعدة الشهرية: من الأدنى للأعلى</option>
+              </select>
+            </label>
 
             <label className="block text-[12px] font-semibold text-ink-soft">
               عنوان التقرير
