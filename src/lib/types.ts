@@ -28,6 +28,8 @@ export interface AppUser {
 
 export interface Family {
   id: string
+  /** قيمة المساعدة الشهرية — بتتملى بس لما القايمة تترتّب بيها */
+  monthly_aid?: number | null
   code: string
   head_name: string
   national_id: string | null
@@ -210,7 +212,7 @@ export interface FamilyFilter {
   children?: 'boys' | 'girls' | ''
   /** أسر فيها فرد في المرحلة التعليمية دي */
   education?: 'nursery' | 'primary' | 'prep' | 'secondary' | 'university' | ''
-  sort?: 'need' | 'newest' | 'name'
+  sort?: 'need' | 'newest' | 'name' | 'aid_high' | 'aid_low'
   page?: number
   pageSize?: number
 }

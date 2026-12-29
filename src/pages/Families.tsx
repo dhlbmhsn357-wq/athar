@@ -4,9 +4,10 @@ import { useEffect, useRef, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import DocsDownload from '../components/DocsDownload'
 import { Avatar, Button, Check, Chip, Empty, ErrorBox, Loading, NeedGauge, PageHeader, StatusBadge } from '../components/ui'
+import { isAidSort } from '../lib/aidSort'
 import { repo } from '../lib/db'
 import { EDU_KEYS, EDU_STAGES, type EduStage } from '../lib/education'
-import { people, STATUS_LABEL, STATUS_ORDER } from '../lib/labels'
+import { money, people, STATUS_LABEL, STATUS_ORDER } from '../lib/labels'
 import { can } from '../lib/permissions'
 import { areaName, useApp } from '../lib/store'
 import type { Category, FamilyFilter, FamilyStatus } from '../lib/types'
@@ -45,6 +46,8 @@ export default function Families() {
   }, [q])
 
   const { data, loading, error, reload } = useAsync(() => repo.listFamilies(filter), [sp.toString()])
+  const aidSort = isAidSort(filter.sort)
+  const aidText = (n?: number | null) => (n == null ? '—' : money(n))
   const catName = (id: string) => categories.find((c) => c.id === id)?.name
   const pages = data ? Math.ceil(data.total / PAGE) : 0
   const filtered = !!(filter.q || filter.area_id || filter.category_ids?.length || filter.status || filter.children || filter.education)
@@ -122,6 +125,8 @@ export default function Families() {
           <option value="need">الأشد احتياجًا أولًا</option>
           <option value="newest">الأحدث تسجيلًا</option>
           <option value="name">بالاسم</option>
+          <option value="aid_high">المساعدة: من الأعلى للأدنى</option>
+          <option value="aid_low">المساعدة: من الأدنى للأعلى</option>
         </select>
       </div>
 
@@ -167,6 +172,7 @@ export default function Families() {
                   <th className="px-3 py-3 font-medium">التصنيف</th>
                   <th className="px-3 py-3 font-medium">المنطقة</th>
                   <th className="px-3 py-3 font-medium">الأفراد</th>
+                  {aidSort && <th className="px-3 py-3 font-medium">المساعدة الشهرية</th>}
                   <th className="px-3 py-3 font-medium">الاحتياج</th>
                   <th className="px-4 py-3 font-medium">الحالة</th>
                 </tr>
@@ -194,6 +200,7 @@ export default function Families() {
                     </td>
                     <td className="px-3 py-3 text-ink-soft">{areaName(f.area_id)}</td>
                     <td className="num px-3 py-3">{f.members_count.toLocaleString('ar-EG')}</td>
+                    {aidSort && <td className="num px-3 py-3 font-semibold">{aidText(f.monthly_aid)}</td>}
                     <td className="px-3 py-3"><NeedGauge score={f.need_score} /></td>
                     <td className="px-4 py-3"><StatusBadge status={f.status} /></td>
                   </tr>
@@ -224,6 +231,7 @@ export default function Families() {
                     <div className="flex flex-wrap gap-1">{f.category_ids.slice(0, 2).map((c) => <Chip key={c}>{catName(c)}</Chip>)}</div>
                     <NeedGauge score={f.need_score} />
                   </div>
+                  {aidSort && <div className="mt-2 text-sm text-ink-soft">المساعدة الشهرية: <span className="num font-semibold text-ink">{aidText(f.monthly_aid)}</span></div>}
                 </Link>
               </li>
             ))}

@@ -1,4 +1,5 @@
 import { needScore } from '../needScore'
+import { compareAid, isAidSort } from '../aidSort'
 import { arNorm, toLatinDigits } from '../arabic'
 import { compressImage } from '../image'
 import { addMonths, cairoDate, cairoPeriod, daysInMonth, thisMonth, today } from '../period'
@@ -259,7 +260,12 @@ export class DemoRepo implements Repo {
   // ---------- الحالات ----------
   async listFamilies(f: FamilyFilter) {
     await delay()
-    const rows = this.filterFamilies(f)
+    let rows = this.filterFamilies(f)
+    const sort = f.sort
+    if (isAidSort(sort)) {
+      const aid = (id: string) => this.s.aidPlans.find((p) => p.family_id === id && p.status === 'active' && p.start_date !== p.end_date)?.amount
+      rows = rows.map((x) => ({ ...x, monthly_aid: aid(x.id) ?? null })).sort((a, b) => compareAid(sort, a.monthly_aid, b.monthly_aid))
+    }
     const size = f.pageSize ?? 25
     const page = f.page ?? 0
     return { rows: rows.slice(page * size, page * size + size), total: rows.length }
@@ -1600,7 +1606,7 @@ export class DemoRepo implements Repo {
   async reportFamilies(): Promise<ReportFamily[]> {
     await delay()
     return this.visible(this.me()).map((f) => {
-      const plan = this.s.aidPlans.find((p) => p.family_id === f.id && p.status === 'active')
+      const plan = this.s.aidPlans.find((p) => p.family_id === f.id && p.status === 'active' && p.start_date !== p.end_date)
       const last = this.s.aidDues
         .filter((d) => d.family_id === f.id && d.status === 'delivered' && d.delivered_at)
         .sort((a, b) => b.delivered_at!.localeCompare(a.delivered_at!))[0]

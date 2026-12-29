@@ -1,4 +1,5 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js'
+import { compareAid, isAidSort } from '../aidSort'
 import { arNorm, toLatinDigits } from '../arabic'
 import { compressImage } from '../image'
 import { STATUS_LABEL } from '../labels'
@@ -269,6 +270,14 @@ export class SupabaseRepo implements Repo {
       : sort === 'name' ? q.order('head_name') : q.order('created_at', { ascending: false })).order('id') }
   }
 
+  /** قيمة المساعدة الشهرية الشغالة لكل أسرة */
+  private async monthlyAid(): Promise<Map<string, number>> {
+    const plans = await this.fetchAll<{ family_id: string; amount: number }>(
+      () => this.sb.from('aid_plans').select('family_id,amount')
+        .eq('status', 'active').eq('frequency', 'monthly').is('deleted_at', null).order('id'))
+    return new Map(plans.map((p) => [p.family_id, Number(p.amount)]))
+  }
+
   /** الأسر اللي فيها فرد في المرحلة المطلوبة — التصنيف نفسه زي اللي في الشاشة بالظبط */
   private async stageFamilyIds(f: FamilyFilter): Promise<Set<string>> {
     const members = await this.fetchAll<{ family_id: string; education: string; relation: string }>(
@@ -280,21 +289,29 @@ export class SupabaseRepo implements Repo {
   async listFamilies(f: FamilyFilter) {
     const size = f.pageSize ?? 25
     const page = f.page ?? 0
-    if (f.education) {
-      // المرحلة مستنتجة من نص حر: بنجيب أرقام النتايج كلها بالترتيب، نفلترها، وبعدين نجيب صفحة واحدة
-      const [all, inStage] = await Promise.all([
+    const aidSort = isAidSort(f.sort) ? f.sort : null
+    if (f.education || aidSort) {
+      // المرحلة مستنتجة من نص حر، والمساعدة في جدول تاني: بنجيب أرقام النتايج كلها بالترتيب،
+      // نفلترها ونرتبها، وبعدين نجيب صفحة واحدة
+      const [all, inStage, aid] = await Promise.all([
         this.fetchAll<{ id: string }>(() => ({
           range: async (a: number, b: number) => (await this.familiesQuery('id,family_categories(category_id)', f, false)).q.range(a, b),
         })),
-        this.stageFamilyIds(f),
+        f.education ? this.stageFamilyIds(f) : null,
+        aidSort ? this.monthlyAid() : null,
       ])
-      const ids = all.map((x) => x.id).filter((id) => inStage.has(id))
+      let ids = all.map((x) => x.id)
+      if (inStage) ids = ids.filter((id) => inStage.has(id))
+      if (aidSort) ids.sort((x, y) => compareAid(aidSort, aid!.get(x), aid!.get(y)))
       const slice = ids.slice(page * size, page * size + size)
       const found = slice.length
         ? check(await this.sb.from('families').select(FAMILY_COLS).in('id', slice)) as unknown as FamilyRow[]
         : []
       const byId = new Map(found.map((r) => [r.id, r]))
-      return { rows: slice.flatMap((id) => { const r = byId.get(id); return r ? [toFamily(r)] : [] }), total: ids.length }
+      return {
+        rows: slice.flatMap((id) => { const r = byId.get(id); return r ? [{ ...toFamily(r), monthly_aid: aid?.get(id) ?? null }] : [] }),
+        total: ids.length,
+      }
     }
     const { q } = await this.familiesQuery(FAMILY_COLS, f, true)
     const res = await q.range(page * size, page * size + size - 1)
@@ -797,7 +814,7 @@ export class SupabaseRepo implements Repo {
       this.listCategories(),
       this.listAreas(),
       this.fetchAll<{ family_id: string; due_day: number | null; amount: number }>(
-        () => this.sb.from('aid_plans').select('family_id,due_day,amount').eq('status', 'active').is('deleted_at', null).order('id')),
+        () => this.sb.from('aid_plans').select('family_id,due_day,amount').eq('status', 'active').eq('frequency', 'monthly').is('deleted_at', null).order('id')),
       this.fetchAll<{ family_id: string; paid_amount: number; delivered_at: string }>(
         () => this.sb.from('aid_dues').select('family_id,paid_amount,delivered_at').eq('status', 'delivered').not('delivered_at', 'is', null).is('deleted_at', null).order('delivered_at', { ascending: false }).order('id')),
     ])
