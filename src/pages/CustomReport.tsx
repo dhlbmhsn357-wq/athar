@@ -6,6 +6,7 @@ import { downloadWorkbook } from '../lib/export/excel'
 import { GENDERS, HOUSING_LABEL, SPOUSE_STATUS, STATUS_LABEL, STATUS_ORDER, date, money } from '../lib/labels'
 import { arNorm, toLatinDigits } from '../lib/arabic'
 import { today } from '../lib/period'
+import { ageFromNationalId } from '../lib/nationalId'
 import { EDU_KEYS, EDU_STAGES, eduStage, matchesStage } from '../lib/education'
 import { useApp } from '../lib/store'
 import { useAction, useAsync } from '../lib/useAsync'
@@ -45,6 +46,7 @@ const COLS: Col[] = [
   { key: 'code', label: 'الكود', group: 'family', width: 10, get: (r) => r.family.code },
   { key: 'name', label: 'اسم الحالة', group: 'family', width: 30, get: (r) => r.family.head_name },
   { key: 'nid', label: 'الرقم القومي', group: 'family', width: 18, get: (r) => r.family.national_id ?? '' },
+  { key: 'age', label: 'السن', group: 'family', width: 8, get: (r) => ageFromNationalId(r.family.national_id) ?? '' },
   { key: 'phones', label: 'التليفون', group: 'family', width: 18, get: (r) => r.family.phones.join(' - ') },
   { key: 'cats', label: 'الصفة / التصنيف', group: 'family', width: 22, get: (r) => r.categories.join('، ') },
   { key: 'area', label: 'المنطقة', group: 'family', width: 18, get: (r) => r.area },
@@ -53,6 +55,7 @@ const COLS: Col[] = [
   { key: 'status', label: 'حالة الملف', group: 'family', width: 14, get: (r) => STATUS_LABEL[r.family.status] },
   { key: 'spouse', label: 'اسم الزوج/الزوجة', group: 'family', width: 28, get: (r) => r.family.spouse_name ?? '' },
   { key: 'spouse_nid', label: 'الرقم القومي للزوج/الزوجة', group: 'family', width: 18, get: (r) => r.family.spouse_national_id ?? '' },
+  { key: 'spouse_age', label: 'سن الزوج/الزوجة', group: 'family', width: 12, get: (r) => (r.family.spouse_status === 'deceased' ? 'متوفى' : ageFromNationalId(r.family.spouse_national_id) ?? '') },
   { key: 'spouse_status', label: 'حالة الزوج/الزوجة', group: 'family', width: 14, get: (r) => (r.family.spouse_status ? SPOUSE_STATUS[r.family.spouse_status] : '') },
   { key: 'members_count', label: 'عدد الأسرة (المسجّل)', group: 'family', width: 12, get: (r) => r.family.members_count },
   { key: 'kids', label: 'عدد الأفراد المسجّلين', group: 'family', width: 12, get: (r) => r.members.length },
