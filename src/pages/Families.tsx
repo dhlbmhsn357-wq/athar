@@ -5,6 +5,7 @@ import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import DocsDownload from '../components/DocsDownload'
 import { Avatar, Button, Check, Chip, Empty, ErrorBox, Loading, NeedGauge, PageHeader, StatusBadge } from '../components/ui'
 import { repo } from '../lib/db'
+import { EDU_KEYS, EDU_STAGES, type EduStage } from '../lib/education'
 import { people, STATUS_LABEL, STATUS_ORDER } from '../lib/labels'
 import { can } from '../lib/permissions'
 import { areaName, useApp } from '../lib/store'
@@ -24,6 +25,7 @@ export default function Families() {
     category_ids: (sp.get('cat') ?? '').split(',').filter(Boolean),
     status: (sp.get('status') ?? '') as FamilyStatus | '',
     children: (['boys', 'girls'].includes(sp.get('kids') ?? '') ? sp.get('kids') : '') as FamilyFilter['children'],
+    education: (EDU_KEYS.includes(sp.get('edu') as EduStage) ? sp.get('edu') : '') as FamilyFilter['education'],
     sort: (sp.get('sort') as FamilyFilter['sort']) ?? 'need',
     page: Number(sp.get('page') ?? 0),
     pageSize: PAGE,
@@ -45,7 +47,7 @@ export default function Families() {
   const { data, loading, error, reload } = useAsync(() => repo.listFamilies(filter), [sp.toString()])
   const catName = (id: string) => categories.find((c) => c.id === id)?.name
   const pages = data ? Math.ceil(data.total / PAGE) : 0
-  const filtered = !!(filter.q || filter.area_id || filter.category_ids?.length || filter.status || filter.children)
+  const filtered = !!(filter.q || filter.area_id || filter.category_ids?.length || filter.status || filter.children || filter.education)
 
   // تحديد حالات لتنزيل مستنداتها — بيفضل محفوظ وانت بتقلّب الصفحات وتغيّر الفلتر
   const bulk = can.bulkDocuments(user)
@@ -67,6 +69,7 @@ export default function Families() {
     filter.category_ids?.length && filter.category_ids.map(catName).filter(Boolean).join(' أو '),
     filter.status && STATUS_LABEL[filter.status],
     filter.children && (filter.children === 'boys' ? 'فيها أولاد' : 'فيها بنات'),
+    filter.education && EDU_STAGES[filter.education],
     filter.area_id && areaName(filter.area_id),
   ].filter(Boolean).join(' · ')
   const dlLabel = dl === 'picked' ? `مستندات الحالات المحددة (${picked.size})`
@@ -92,7 +95,7 @@ export default function Families() {
         </>}
       />
 
-      <div className="mb-4 grid gap-2 md:grid-cols-[1fr_auto_auto_auto_auto_auto]">
+      <div className="mb-4 grid gap-2 md:grid-cols-3 xl:grid-cols-[1fr_auto_auto_auto_auto_auto_auto]">
         <div className="relative">
           <Search className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-faint" />
           <input className="field pr-9" placeholder="اسم الأسرة أو الزوج أو أي ابن، كود، رقم قومي أو تليفون" value={q} onChange={(e) => setQ(e.target.value)} />
@@ -105,6 +108,10 @@ export default function Families() {
           <option value="">كل الأسر</option>
           <option value="boys">فيها أولاد</option>
           <option value="girls">فيها بنات</option>
+        </select>
+        <select className="field md:w-36" value={filter.education} onChange={(e) => set('edu', e.target.value)} aria-label="المرحلة التعليمية">
+          <option value="">كل المراحل</option>
+          {EDU_KEYS.map((k) => <option key={k} value={k}>{EDU_STAGES[k]}</option>)}
         </select>
         <CategoryFilter categories={categories} value={filter.category_ids ?? []} onChange={(v) => set('cat', v.join(','))} />
         <select className="field md:w-36" value={filter.area_id} onChange={(e) => set('area', e.target.value)} aria-label="المنطقة">

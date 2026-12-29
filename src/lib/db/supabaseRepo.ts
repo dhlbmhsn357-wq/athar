@@ -14,6 +14,7 @@ import type {
 } from '../types'
 import { normalizeUsername, passwordError, usernameError, usernameToEmail } from '../accounts'
 import { cairoDate } from '../period'
+import { matchesStage } from '../education'
 import type { Repo } from './repo'
 
 const FAMILY_COLS = 'id,code,head_name,national_id,spouse_name,spouse_national_id,spouse_status,phones,address,landmark,area_id,members_count,monthly_income,income_source,housing,rent,has_provider,need_score,status,status_note,next_review_at,notes,created_at,created_by,family_categories(category_id)'
@@ -268,9 +269,33 @@ export class SupabaseRepo implements Repo {
       : sort === 'name' ? q.order('head_name') : q.order('created_at', { ascending: false })).order('id') }
   }
 
+  /** الأسر اللي فيها فرد في المرحلة المطلوبة — التصنيف نفسه زي اللي في الشاشة بالظبط */
+  private async stageFamilyIds(f: FamilyFilter): Promise<Set<string>> {
+    const members = await this.fetchAll<{ family_id: string; education: string; relation: string }>(
+      () => this.sb.from('family_members').select('family_id,education,relation')
+        .is('deleted_at', null).not('education', 'is', null).order('id'))
+    return new Set(members.filter((m) => matchesStage(m, [f.education!], f.children)).map((m) => m.family_id))
+  }
+
   async listFamilies(f: FamilyFilter) {
     const size = f.pageSize ?? 25
     const page = f.page ?? 0
+    if (f.education) {
+      // المرحلة مستنتجة من نص حر: بنجيب أرقام النتايج كلها بالترتيب، نفلترها، وبعدين نجيب صفحة واحدة
+      const [all, inStage] = await Promise.all([
+        this.fetchAll<{ id: string }>(() => ({
+          range: async (a: number, b: number) => (await this.familiesQuery('id,family_categories(category_id)', f, false)).q.range(a, b),
+        })),
+        this.stageFamilyIds(f),
+      ])
+      const ids = all.map((x) => x.id).filter((id) => inStage.has(id))
+      const slice = ids.slice(page * size, page * size + size)
+      const found = slice.length
+        ? check(await this.sb.from('families').select(FAMILY_COLS).in('id', slice)) as unknown as FamilyRow[]
+        : []
+      const byId = new Map(found.map((r) => [r.id, r]))
+      return { rows: slice.flatMap((id) => { const r = byId.get(id); return r ? [toFamily(r)] : [] }), total: ids.length }
+    }
     const { q } = await this.familiesQuery(FAMILY_COLS, f, true)
     const res = await q.range(page * size, page * size + size - 1)
     if (res.error) throw new Error(res.error.message)
@@ -427,6 +452,10 @@ export class SupabaseRepo implements Repo {
         fams.push(...page)
         if (page.length < PAGE_ROWS) break
       }
+    }
+    if ('filter' in sel && sel.filter.education) {
+      const inStage = await this.stageFamilyIds(sel.filter)
+      fams.splice(0, fams.length, ...fams.filter((x) => inStage.has(x.id)))
     }
     const docs = new Map<string, DocumentRec[]>()
     const ids = fams.map((x) => x.id)

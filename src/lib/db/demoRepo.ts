@@ -12,6 +12,7 @@ import type {
   ItemInput, ResourcesSummary, StoreItem,
   DonorStatement, MoneyMove, Pledge, PledgeDue, StockMove,
 } from '../types'
+import { matchesStage } from '../education'
 import { normalizeUsername, passwordError, usernameError } from '../accounts'
 import type { MemberUpdate, NewMember } from '../types'
 import { buildEmptyState, DEMO_FUNDS, mergeSample, type DemoDonation, type DemoState } from './demoSeed'
@@ -281,6 +282,10 @@ export class DemoRepo implements Repo {
     if (f.children) {
       const rel = f.children === 'boys' ? 'ابن' : 'ابنة'
       rows = rows.filter((x) => this.s.members.some((k) => k.family_id === x.id && k.relation === rel))
+    }
+    if (f.education) {
+      const stage = f.education
+      rows = rows.filter((x) => this.s.members.some((k) => k.family_id === x.id && matchesStage(k, [stage], f.children)))
     }
     if (f.area_id) {
       const sub = new Set([f.area_id, ...this.s.areas.filter((a) => a.parent_id === f.area_id).map((a) => a.id)])

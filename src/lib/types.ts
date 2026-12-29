@@ -208,6 +208,8 @@ export interface FamilyFilter {
   status?: FamilyStatus | ''
   /** أسر فيها ولد أو بنت على الأقل (حسب صلة القرابة ابن/ابنة) */
   children?: 'boys' | 'girls' | ''
+  /** أسر فيها فرد في المرحلة التعليمية دي */
+  education?: 'nursery' | 'primary' | 'prep' | 'secondary' | 'university' | ''
   sort?: 'need' | 'newest' | 'name'
   page?: number
   pageSize?: number

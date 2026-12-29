@@ -6,6 +6,7 @@ import { downloadWorkbook } from '../lib/export/excel'
 import { GENDERS, HOUSING_LABEL, SPOUSE_STATUS, STATUS_LABEL, STATUS_ORDER, date, money } from '../lib/labels'
 import { arNorm, toLatinDigits } from '../lib/arabic'
 import { today } from '../lib/period'
+import { EDU_KEYS, EDU_STAGES, eduStage, matchesStage } from '../lib/education'
 import { useApp } from '../lib/store'
 import { useAction, useAsync } from '../lib/useAsync'
 import type { FamilyMember, ReportFamily } from '../lib/types'
@@ -35,6 +36,11 @@ const isFemale = (m: FamilyMember) => m.gender === 'female' || (!m.gender && m.r
 const memberLine = (m: FamilyMember) =>
   [m.name, m.relation, m.national_id, m.birth_date ? `${ageOf(m.birth_date)} سنة` : '', m.education].filter((x) => x !== '' && x != null).join(' • ')
 
+const stageLabel = (m?: FamilyMember) => { const s = eduStage(m?.education); return s ? EDU_STAGES[s] : '' }
+const stageSummary = (ms: FamilyMember[]) =>
+  EDU_KEYS.map((k) => [k, ms.filter((m) => eduStage(m.education) === k).length] as const)
+    .filter(([, n]) => n).map(([k, n]) => `${EDU_STAGES[k]}: ${n.toLocaleString('ar-EG')}`).join('، ')
+
 const COLS: Col[] = [
   { key: 'code', label: 'الكود', group: 'family', width: 10, get: (r) => r.family.code },
   { key: 'name', label: 'اسم الحالة', group: 'family', width: 30, get: (r) => r.family.head_name },
@@ -53,6 +59,7 @@ const COLS: Col[] = [
   { key: 'boys', label: 'عدد الأولاد', group: 'family', width: 10, get: (r) => r.members.filter(isMale).length },
   { key: 'girls', label: 'عدد البنات', group: 'family', width: 10, get: (r) => r.members.filter(isFemale).length },
   { key: 'orphans', label: 'عدد الأيتام', group: 'family', width: 10, get: (r) => r.members.filter((m) => m.is_orphan).length },
+  { key: 'edu_summary', label: 'المراحل التعليمية', group: 'family', width: 30, get: (r) => stageSummary(r.members) },
   { key: 'members_text', label: 'الأفراد (كلهم في خانة واحدة)', group: 'family', width: 60, get: (r) => r.members.map(memberLine).join('\n') },
   { key: 'income', label: 'الدخل الشهري', group: 'family', width: 14, money: true, get: (r) => r.family.monthly_income },
   { key: 'income_source', label: 'مصدر الدخل', group: 'family', width: 26, get: (r) => r.family.income_source ?? '' },
@@ -75,6 +82,7 @@ const COLS: Col[] = [
   { key: 'm_birth', label: 'تاريخ الميلاد', group: 'member', width: 14, get: (_r, m) => m?.birth_date ?? '' },
   { key: 'm_age', label: 'السن', group: 'member', width: 8, get: (_r, m) => (m ? ageOf(m.birth_date) : '') },
   { key: 'm_order', label: 'ترتيب الميلاد', group: 'member', width: 10, get: (_r, m) => m?.birth_order ?? '' },
+  { key: 'm_stage', label: 'المرحلة التعليمية', group: 'member', width: 14, get: (_r, m) => stageLabel(m) },
   { key: 'm_edu', label: 'السنة الدراسية', group: 'member', width: 24, get: (_r, m) => m?.education ?? '' },
   { key: 'm_orphan', label: 'يتيم', group: 'member', width: 8, get: (_r, m) => (m ? yes(m.is_orphan) : '') },
   { key: 'm_health', label: 'ملاحظة صحية', group: 'member', width: 24, get: (_r, m) => m?.health_note ?? '' },
@@ -95,6 +103,7 @@ interface Filters {
   statuses: string[]
   spouse: string[]
   housing: string[]
+  stages: string[]
   provider: '' | 'yes' | 'no'
   orphans: '' | 'yes' | 'no'
   kids: '' | 'boys' | 'girls'
@@ -105,7 +114,7 @@ interface Filters {
   cntMax: string
 }
 const EMPTY: Filters = {
-  q: '', cats: [], catsAll: false, areas: [], noArea: false, statuses: [], spouse: [], housing: [],
+  q: '', cats: [], catsAll: false, areas: [], noArea: false, statuses: [], spouse: [], housing: [], stages: [],
   provider: '', orphans: '', kids: '', plan: '', incMin: '', incMax: '', cntMin: '', cntMax: '',
 }
 
@@ -136,6 +145,7 @@ function applyFilters(rows: ReportFamily[], f: Filters, catIdByName: Map<string,
     if (f.statuses.length && !f.statuses.includes(fam.status)) return false
     if (f.spouse.length && !f.spouse.includes(fam.spouse_status ?? 'none')) return false
     if (f.housing.length && !f.housing.includes(fam.housing ?? 'none')) return false
+    if (f.stages.length && !r.members.some((m) => matchesStage(m, f.stages, f.kids))) return false
     if (f.provider && fam.has_provider !== (f.provider === 'yes')) return false
     if (f.orphans) {
       const has = r.members.some((m) => m.is_orphan) || r.categories.includes('أيتام')
@@ -210,7 +220,11 @@ export default function CustomReport() {
   // الأعمدة بالترتيب الثابت (مش بترتيب الضغط)، وأعمدة الأفراد بس لما «صف لكل فرد»
   const active = COLS.filter((c) => cols.includes(c.key) && (perMember || c.group === 'family'))
   const lines: { r: ReportFamily; m?: FamilyMember }[] = perMember
-    ? rows.flatMap((r) => (r.members.length ? r.members.map((m) => ({ r, m })) : [{ r }]))
+    // مع فلتر المرحلة: سطور الأفراد اللي في المرحلة دي بس
+    ? rows.flatMap((r) => {
+      const ms = f.stages.length ? r.members.filter((m) => matchesStage(m, f.stages, f.kids)) : r.members
+      return ms.length ? ms.map((m) => ({ r, m })) : [{ r }]
+    })
     : rows.map((r) => ({ r }))
   const cell = (c: Col, l: { r: ReportFamily; m?: FamilyMember }) => c.get(l.r, l.m)
   const filtered = JSON.stringify(f) !== JSON.stringify(EMPTY)
@@ -264,6 +278,9 @@ export default function CustomReport() {
               options={[...Object.entries(SPOUSE_STATUS).map(([id, label]) => ({ id, label })), { id: 'none', label: 'غير مسجّلة' }]} />
             <ChipGroup label="السكن" value={f.housing} onChange={(v) => set({ housing: v })}
               options={[...Object.entries(HOUSING_LABEL).map(([id, label]) => ({ id, label })), { id: 'none', label: 'غير مسجّل' }]} />
+
+            <ChipGroup label="المرحلة التعليمية (أسر فيها فرد في المرحلة دي)" value={f.stages} onChange={(v) => set({ stages: v })}
+              options={EDU_KEYS.map((id) => ({ id, label: EDU_STAGES[id] }))} />
 
             <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
               <YesNo label="فيه عائل" value={f.provider} onChange={(v) => set({ provider: v })} />
