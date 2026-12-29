@@ -4,6 +4,7 @@ import { Link, useNavigate, useParams } from 'react-router-dom'
 import RequestCard from '../components/RequestCard'
 import { DeleteButton, DeleteRecord } from '../components/DeleteRecord'
 import { FamilyAid } from './Aid'
+import { ageFromNationalId, birthFromNationalId } from '../lib/nationalId'
 import TaskModal from '../components/TaskModal'
 import FilePicker from '../components/FilePicker'
 import DocsDownload from '../components/DocsDownload'
@@ -118,9 +119,19 @@ export default function FamilyDetail() {
 // ---------- البيانات ----------
 function InfoTab({ f }: { f: FamilyFull }) {
   const categories = useApp((s) => s.categories)
+  const years = (n: number) => `${n.toLocaleString('ar-EG')} سنة`
+  const own = ageFromNationalId(f.national_id)
+  const age = own === null ? null : years(own)
+  // المتوفى مالوش سن حالي — بنعرض سنة ميلاده بس
+  const born = birthFromNationalId(f.spouse_national_id)
+  const theirs = ageFromNationalId(f.spouse_national_id)
+  const spouseAge = !born || theirs === null ? '—'
+    : f.spouse_status === 'deceased' ? born.getFullYear().toLocaleString('ar-EG', { useGrouping: false }) : years(theirs)
   const rows: [string, React.ReactNode][] = [
     ['الرقم القومي', f.national_id ? <span key="nid" className="num" dir="ltr">{f.national_id}</span> : '—'],
+    ['السن', age ?? '—'],
     ['اسم الزوج / الزوجة', f.spouse_name || '—'],
+    [f.spouse_status === 'deceased' ? 'سنة ميلاد الزوج / الزوجة' : 'سن الزوج / الزوجة', spouseAge],
     ['حالة الزوج / الزوجة', f.spouse_status ? SPOUSE_STATUS[f.spouse_status] : '—'],
     ['الرقم القومي للزوج / الزوجة', f.spouse_national_id ? <span key="snid" className="num" dir="ltr">{f.spouse_national_id}</span> : '—'],
     ['التليفون', f.phones.length ? <span key="phones" className="flex flex-wrap gap-3">{f.phones.map((p) => <a key={p} href={`tel:${p}`} className="num inline-flex items-center gap-1 text-brand" dir="ltr"><Phone className="h-3.5 w-3.5" />{p}</a>)}</span> : '—'],
